@@ -1,0 +1,18 @@
+[package]
+name = "paperecg"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Local digitization of single-lead ECG strips"
+repository = "https://github.com/MINNNNNNN9/PaperECG"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
