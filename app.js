@@ -44,11 +44,45 @@ const words = {
   guide: ['Guide', '指南'],
   title: ['ECG digitizer', '心電圖數位化'],
   subtitle: [
-    'Convert a printed ECG strip into a digital waveform.',
-    '將紙本心電圖轉換成可下載的數位波形。',
+    'Digitize 12-lead ECG sheets and rhythm strips in your browser.',
+    '將 12 導程心電圖或單條節律帶轉成可下載的數位波形。',
   ],
   open: ['Open image', '開啟圖片'],
   samples: ['Samples', '範例'],
+  sample3: ['12 leads · 3 × 4', '12 導程 · 3 × 4'],
+  sample4: ['12 leads · 6 × 2', '12 導程 · 6 × 2'],
+  sample5: ['12 leads · 12 × 1', '12 導程 · 12 × 1'],
+  layout: ['Lead layout', '導程排列'],
+  automatic: ['Auto-detect', '自動辨識'],
+  single: ['Single strip', '單條波形'],
+  focusLead: ['Isolate', '單列檢視'],
+  overview: ['Full sheet', '查看全圖'],
+  mapping: ['Check order', '核對順序'],
+  metrics: ['PTB-XL test results', 'PTB-XL 測試結果'],
+  standard: ['Standard order', '標準排列'],
+  orderHelp: [
+    'Names follow standard positions. PaperECG does not read printed text. Select a name to swap two labels. Each lead starts at its own local time zero.',
+    '名稱依照標準位置推定，系統不會辨讀印刷文字。選擇其他名稱可交換兩個標籤。每個導程的時間從各自的起點算起。',
+  ],
+  confirmNames: ['Apply labels', '套用名稱'],
+  exportLead: ['Download selected lead as CSV', '下載所選導程的 CSV'],
+  exportAll: ['Export 12 leads · CSV', '匯出 12 導程 CSV'],
+  check: ['Check the standard order against the printed labels.', '請核對預設順序與印刷標籤。'],
+  dense: [
+    'Closely spaced rows can mix signals. Check V2–V5 in Overlay.',
+    '密集排列可能混入鄰近波形，請用疊圖檢查 V2 至 V5。',
+  ],
+  rhythm: ['Extra rhythm row excluded.', '已略過底部節律帶。'],
+  forced: ['Manual grid. Crop tightly to the 12 leads first.', '手動分格，請先緊貼 12 導程範圍裁切。'],
+  failLayout: [
+    'Layout uncertain. Crop a single strip or a tight 12-lead grid, then choose its layout.',
+    '無法確認排列。請緊貼單條波形或 12 導程範圍裁切後，選擇排列方式。',
+  ],
+  low: ['Low coverage. Inspect these leads before exporting', '下列導程涵蓋率過低，請檢查後再匯出'],
+  step0: [
+    'Auto-detect supports standard 3 × 4, 6 × 2 and 12 × 1 sheets. Click a lead to inspect it. Use Check order to correct names. The 12-lead CSV uses local seconds within each strip and excludes a trailing rhythm row.',
+    '自動辨識支援標準 3 × 4、6 × 2、12 × 1 格式。點選導程查看波形，使用「核對順序」修正名稱。12 導程 CSV 各段時間獨立起算，排除底部額外節律帶。',
+  ],
   sample0: ['Lead II', '第二導程'],
   sample1: ['Baseline drift', '基線漂移'],
   sample2: ['Inverted trace', '反向波形'],
@@ -92,10 +126,10 @@ const words = {
   apply: ['Apply crop', '套用裁切'],
   rotate: ['Rotate clockwise', '順時針旋轉'],
   full: ['Full image', '全圖'],
-  editor: ['Crop a single lead', '裁切單一導程'],
+  editor: ['Crop ECG image', '裁切心電圖'],
   editHelp: [
-    'Drag around one horizontal strip. Exclude labels and calibration marks.',
-    '拖曳框選一條水平波形，避開文字和校正訊號。',
+    'Drag around one strip or all 12 lead cells. Exclude headers and calibration pulses.',
+    '拖曳框選單條波形或全部 12 導程，避開標頭和校正方波。',
   ],
   how: ['Using PaperECG', '使用方式'],
   note: [
@@ -104,8 +138,8 @@ const words = {
   ],
   drop: ['Drop an ECG image here', '將心電圖拖曳至這裡'],
   step1: [
-    'Open or drop a clear PNG, JPG or WebP (up to 20 MB). Use a flat, straight scan with dark ink on pale paper. Crop one horizontal lead without text or calibration pulses.',
-    '開啟或拖入 20 MB 內的 PNG、JPG 或 WebP。請使用平整、背景色淺、波形深色的掃描圖。裁出單一水平導程並去除文字及校正方波。',
+    'Open or drop a clear PNG, JPG or WebP (up to 20 MB). Use a flat, straight scan with dark ink on pale paper. Crop out headers and calibration pulses if necessary.',
+    '開啟或拖入 20 MB 內的 PNG、JPG 或 WebP。請使用平整、背景色淺、波形深色的掃描圖。必要時裁掉標頭與校正方波。',
   ],
   step2: [
     'Match speed and gain to the printout. Auto estimates the small red grid spacing. Check it against the image. If needed, use the ruler to click two adjacent heavy vertical lines 5 mm apart.',
@@ -160,7 +194,7 @@ function language() {
     el.setAttribute('aria-label', el.title);
   });
   $('steps').replaceChildren(
-    ...[1, 2, 3, 4, 5].map((n) => {
+    ...[1, 0, 2, 3, 4, 5].map((n) => {
       const item = document.createElement('li');
       item.textContent = t('step' + n);
       return item;
@@ -175,6 +209,33 @@ function download(blob, name) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 }
+
+// Shared by the browser and the PTB-XL benchmark. Copy views before Wasm
+// grows its memory. Boxes use working image coordinates, rows use local y.
+const leadNames = ['I', 'II', 'III', 'aVR', 'aVL', 'aVF', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'];
+
+function readSheet(engine, sensitivity, forced = 0) {
+  const ptr = engine.analyze_sheet(sensitivity, forced);
+  if (!ptr) return null;
+  const [count, rhythm, pitch, len] = new Float32Array(engine.memory.buffer, ptr, 4);
+  const data = new Float32Array(engine.memory.buffer, ptr, len);
+  let offset = 4;
+  const leads = leadNames.map((name) => {
+    const [x, y, w, h, median, coverage, top, bottom] = data.subarray(offset, offset + 8);
+    offset += 8;
+    const rows = data.slice(offset, offset + w);
+    offset += w;
+    return { name, x, y, w, h, median, coverage, top, bottom, rows, zero: null };
+  });
+  return { count, rhythm, pitch, leads };
+}
+
+function calibrated(engine, index, size, pitch, speed, gain, zero) {
+  const ptr = engine.calibrate(pitch, speed, gain, zero, index);
+  return ptr ? new Float32Array(engine.memory.buffer, ptr, size * 2).slice() : null;
+}
+
+if (typeof module !== 'undefined') module.exports = { leadNames, readSheet, calibrated };
 
 // Each fixture is rasterized first, then analyzed by the same Wasm pipeline as a scan.
 function canvas(w, h) {
@@ -270,7 +331,7 @@ async function loadFile(file) {
     ctx.drawImage(bitmap, 0, 0, el.width, el.height);
     bitmap.close();
     original(el, null, file.name, scale < 1);
-    if (el.width / el.height < 2.2) editCrop();
+    if (uncertain) editCrop();
   } catch {
     $('alert').hidden = false;
     $('alert').textContent = t('bad');
@@ -407,10 +468,20 @@ function polyline(ctx, point, color, width) {
   ctx.stroke();
 }
 function paperPlot() {
+  const full = !!overview();
+  $('scan').classList.toggle('sheet', full);
+  $('focusLead').textContent = t(full ? 'focusLead' : 'overview');
+  if (full) {
+    $('scan').style.setProperty('--aspect', String(pageImage.width / pageImage.height));
+    sheetPlot();
+    return;
+  }
   const { ctx, w, h } = surface('photo');
   const x = (i) => ((i - view.start + 0.5) * w) / view.size;
-  const y = (i) => ((i + 0.5) * h) / image.height;
-  ctx.drawImage(image, view.start, 0, view.size, image.height, 0, 0, w, h);
+  const offset = sheet ? sheet.leads[selected].viewTop : 0;
+  const height = sheet ? sheet.leads[selected].viewHeight : image.height;
+  const y = (i) => ((i + 0.5 - offset) * h) / height;
+  ctx.drawImage(image, view.start, offset, view.size, height, 0, 0, w, h);
   if ($('overlay').checked) {
     const split = (Number($('split').value) * w) / 100;
     ctx.save();
@@ -522,7 +593,7 @@ function clearHover() {
   all('.vline').forEach((v) => (v.hidden = true));
 }
 function hover(e) {
-  if (!plot || !view) return;
+  if (!plot || !view || (overview() && e.currentTarget.id === 'photo')) return;
   const chart = e.currentTarget.id === 'chart';
   const frac = chart
     ? (e.clientX - $('chart').getBoundingClientRect().left - plot.left) / (plot.right - plot.left)
@@ -539,6 +610,14 @@ function hover(e) {
   lines[1].style.left = sx + 'px';
   lines.forEach((line) => (line.hidden = false));
   const tip = $('tip');
+  lines[0].style.top = '';
+  lines[0].style.bottom = '';
+  if (overview()) {
+    const lead = sheet.leads[selected];
+    lines[0].style.left = (100 * (lead.x + i + 0.5)) / pageImage.width + '%';
+    lines[0].style.top = (100 * lead.top) / pageImage.height + '%';
+    lines[0].style.bottom = 100 * (1 - lead.bottom / pageImage.height) + '%';
+  }
   tip.textContent =
     samples[i * 2].toFixed(3) + ' s   ·   ' + (Number.isFinite(v) ? v.toFixed(3) + ' mV' : '—');
   tip.hidden = false;
@@ -575,6 +654,298 @@ observer.observe($('graph'));
 observer.observe($('scan'));
 document.fonts.ready.then(render);
 
+// Render a sheet independently of inference. The detector only receives pixels.
+function sampleSheet(n) {
+  const ppm = 8,
+    band = ppm * (n === 12 ? 21 : n === 6 ? 28 : 34),
+    w = 250 * ppm,
+    h = band * n;
+  const el = canvas(w, h),
+    ctx = el.getContext('2d');
+  ctx.fillStyle = '#fffaf7';
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < Math.max(w, h); i += ppm) {
+    const major = i % (5 * ppm) === 0;
+    ctx.strokeStyle = major ? '#ed9f9c' : '#f5cbc5';
+    ctx.lineWidth = major ? 1.45 : 0.85;
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, h);
+    ctx.moveTo(0, i);
+    ctx.lineTo(w, i);
+    ctx.stroke();
+  }
+  // Illustrative morphology only. These are not clinical or patient records.
+  const shapes = [
+    [0.62, -0.1, 0.22],
+    [0.98, -0.14, 0.3],
+    [0.36, -0.06, 0.1],
+    [-0.8, 0.12, -0.25],
+    [0.17, -0.04, 0.06],
+    [0.65, -0.14, 0.2],
+    [0.16, -0.65, -0.11],
+    [0.38, -0.84, 0.27],
+    [0.77, -0.56, 0.37],
+    [1.14, -0.3, 0.39],
+    [0.99, -0.18, 0.31],
+    [0.78, -0.1, 0.22],
+  ];
+  const gauss = (x, s) => Math.exp(-0.5 * (x / s) ** 2);
+  leadNames.forEach((name, i) => {
+    const [r, s, t] = shapes[i];
+    const x0 = Math.round((Math.floor(i / n) * w * n) / 12),
+      x1 = Math.round(((Math.floor(i / n) + 1) * w * n) / 12);
+    const y0 = (i % n) * band;
+    ctx.fillStyle = '#313744';
+    ctx.font = '600 28px Inter, sans-serif';
+    ctx.fillText(name, x0 + 13, y0 + 35);
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#25252c';
+    ctx.beginPath();
+    for (let x = x0; x < x1; x++) {
+      const sec = x / (ppm * 25);
+      const d = ((sec + 0.08 + 0.008 * Math.sin(sec * 5)) % 0.838) - 0.32;
+      const v =
+        0.15 * r * gauss(d + 0.16, 0.031) -
+        0.09 * r * gauss(d + 0.027, 0.009) +
+        r * gauss(d, 0.011) +
+        s * gauss(d - 0.033, 0.014) +
+        t * gauss(d - 0.245, 0.06) +
+        0.012 * Math.sin(sec * 9 + i) +
+        0.005 * Math.sin(x * 1.25);
+      ctx.lineTo(x + 0.5, y0 + band * 0.54 - v * 10 * ppm);
+    }
+    ctx.stroke();
+  });
+  return el;
+}
+
+let pageImage,
+  sheet = null,
+  selected = 1,
+  isolated = false,
+  uncertain = false;
+const overview = () => sheet && !isolated && zoom === 1 && !mode;
+const leadButtons = leadNames.map((name, index) => {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.onclick = () => selectLead(index);
+  $('leadbuttons').append(b);
+  return b;
+});
+
+function selectLead(index) {
+  selected = index;
+  const lead = sheet.leads[index];
+  const { x, y, w, h } = lead;
+  image = canvas(w, h);
+  image.getContext('2d').drawImage(pageImage, x, y, w, h, 0, 0, w, h);
+  rows = lead.rows;
+  // Keep the wider analysis band for calibration. Show only this cell plus
+  // any recovered excursions into the neighboring band when inspecting it.
+  let start = lead.top - y;
+  let end = lead.bottom - y;
+  for (const v of rows) {
+    if (!Number.isFinite(v)) continue;
+    start = Math.min(start, Math.floor(v) - 3);
+    end = Math.max(end, Math.ceil(v) + 4);
+  }
+  lead.viewTop = Math.max(0, start);
+  lead.viewHeight = Math.min(end, h) - lead.viewTop;
+  median = lead.median;
+  coverage = lead.coverage;
+  manualZero = lead.zero;
+  mode = null;
+  marker = null;
+  update();
+}
+
+function analyzePage(sensitivity) {
+  const layout = Number($('layout').value);
+  const previous = sheet;
+  sheet = layout === 1 ? null : readSheet(wasm, sensitivity, layout);
+  uncertain = !sheet && (layout > 1 || (layout === 0 && pageImage.width / pageImage.height < 2.2));
+  if (!sheet) {
+    if (previous) manualZero = null;
+    image = pageImage;
+    isolated = false;
+    return false;
+  }
+  if (previous?.count === sheet.count) {
+    sheet.leads.forEach((lead, i) => {
+      const old = previous.leads[i];
+      lead.name = old.name;
+      if (old.zero !== null) lead.zero = Math.max(0, Math.min(lead.h - 1, old.zero + old.y - lead.y));
+    });
+  }
+  autoPitch = sheet.pitch;
+  if (!manualPitch) $('pitch').value = autoPitch ? Number(autoPitch.toFixed(3)) : '';
+  selectLead(selected);
+  return true;
+}
+
+function sheetControls(issue, warnings) {
+  const multi = !!sheet;
+  for (const id of ['leadbar', 'activeLead', 'focusLead', 'saveOne']) $(id).hidden = !multi;
+  $('layoutInfo').hidden = !multi;
+  $('detected').textContent = multi
+    ? sheet.count + ' × ' + 12 / sheet.count
+    : uncertain
+      ? '—'
+      : t('single');
+  $('save').querySelector('span').textContent = t(multi ? 'exportAll' : 'export');
+  $('saveOne').disabled = !!issue;
+  if (!multi) return;
+  const low = sheet.leads.filter((l) => l.coverage < 0.3);
+  if (low.length) {
+    $('save').disabled = true;
+    warnings.push(t('low') + ' · ' + low.map((l) => l.name).join(', '));
+  }
+  $('layoutInfo').textContent = [
+    Number($('layout').value) > 1 ? t('forced') : t('check'),
+    sheet.rhythm ? t('rhythm') : '',
+    sheet.count === 12 ? t('dense') : '',
+  ].join(' ');
+  $('activeLead').textContent = sheet.leads[selected].name;
+  sheet.leads.forEach((l, i) => {
+    leadButtons[i].textContent = l.name;
+    leadButtons[i].setAttribute('aria-pressed', String(selected === i));
+    leadButtons[i].classList.toggle('weak', l.coverage < 0.3);
+    leadButtons[i].title = t('coverage') + ' ' + (l.coverage * 100).toFixed(1) + '%';
+  });
+}
+
+function sheetPlot() {
+  const { ctx, w, h } = surface('photo');
+  const sx = w / pageImage.width,
+    sy = h / pageImage.height;
+  ctx.drawImage(pageImage, 0, 0, w, h);
+  const lead = sheet.leads[selected];
+  ctx.fillStyle = 'rgba(28,90,238,.065)';
+  ctx.strokeStyle = '#2760e8';
+  ctx.lineWidth = 2;
+  const box = [lead.x * sx + 1, lead.top * sy + 1, lead.w * sx - 2, (lead.bottom - lead.top) * sy - 2];
+  ctx.fillRect(...box);
+  ctx.strokeRect(...box);
+  if (!$('overlay').checked) return;
+  const cut = (Number($('split').value) * w) / 100;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(cut, 0, w - cut, h);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(255,255,255,.38)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.lineWidth = 1.5;
+  for (const l of sheet.leads) {
+    ctx.beginPath();
+    let last = false;
+    l.rows.forEach((v, i) => {
+      if (!Number.isFinite(v)) {
+        last = false;
+        return;
+      }
+      const x = (l.x + i + 0.5) * sx,
+        y = (l.y + v + 0.5) * sy;
+      if (last) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+      last = true;
+    });
+    ctx.stroke();
+  }
+  ctx.restore();
+  if (cut > 0 && cut < w) {
+    ctx.fillStyle = '#255ce5';
+    ctx.fillRect(cut - 1, 0, 2, h);
+  }
+}
+
+function chooseCell(x, y) {
+  x *= pageImage.width;
+  y *= pageImage.height;
+  const i = sheet.leads.findIndex((l) => x >= l.x && x < l.x + l.w && y >= l.top && y < l.bottom);
+  if (i >= 0) selectLead(i);
+}
+$('focusLead').onclick = () => {
+  isolated = !!overview();
+  mode = null;
+  marker = null;
+  zoomTo(1);
+  update();
+};
+$('layout').onchange = () => {
+  mode = null;
+  marker = null;
+  isolated = false;
+  manualZero = null;
+  sheet = null;
+  analyze();
+  zoomTo(1);
+};
+
+let pending;
+function orderEditor() {
+  const container = $('names');
+  container.replaceChildren();
+  container.style.gridTemplateColumns = 'repeat(' + 12 / sheet.count + ',1fr)';
+  for (let i = 0; i < 12; i++) {
+    const index = i % sheet.count;
+    const col = Math.floor(i / sheet.count);
+    const input = document.createElement('select');
+    input.style.gridRow = String(index + 1);
+    input.style.gridColumn = String(col + 1);
+    input.setAttribute('aria-label', index + 1 + ' × ' + (col + 1));
+    input.append(...leadNames.map((name) => new Option(name, name)));
+    input.value = pending[i];
+    input.onchange = () => {
+      const other = pending.indexOf(input.value);
+      [pending[i], pending[other]] = [pending[other], pending[i]];
+      orderEditor();
+    };
+    container.append(input);
+  }
+}
+$('mapping').onclick = () => {
+  pending = sheet.leads.map((l) => l.name);
+  const el = $('mapPreview');
+  el.width = pageImage.width;
+  el.height = pageImage.height;
+  el.getContext('2d').drawImage(pageImage, 0, 0);
+  orderEditor();
+  $('order').showModal();
+};
+$('standard').onclick = () => {
+  pending = [...leadNames];
+  orderEditor();
+};
+$('confirmNames').onclick = () => {
+  sheet.leads.forEach((lead, i) => (lead.name = pending[i]));
+  $('order').close();
+  update();
+};
+
+function exportSignal(allLeads) {
+  if (!samples || uncertain || coverage < 0.3) return;
+  const lines = [(allLeads ? 'lead,' : '') + 'time_s,voltage_mV'];
+  const add = (signal, prefix) => {
+    for (let i = 0; i < signal.length; i += 2) {
+      const v = signal[i + 1];
+      lines.push(prefix + signal[i].toFixed(7) + ',' + (Number.isFinite(v) ? v.toFixed(6) : ''));
+    }
+  };
+  if (allLeads) {
+    const speed = Number(document.querySelector('[name=speed]:checked').value);
+    const gain = Number(document.querySelector('[name=gain]:checked').value);
+    const pitch = manualPitch ? Number($('pitch').value) : autoPitch;
+    sheet.leads.forEach((l, i) =>
+      add(calibrated(wasm, i, l.w, pitch, speed, gain, l.zero ?? l.median), l.name + ','),
+    );
+  } else add(samples, '');
+  const suffix = allLeads ? '-12-lead' : sheet ? '-' + sheet.leads[selected].name : '';
+  download(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), 'paperecg' + suffix + '.csv');
+}
+$('saveOne').onclick = () => exportSignal(false);
+
 let wasm, rows, samples, image, region, sampleId, filename, reduced;
 let mode = null,
   marker = null,
@@ -584,7 +955,7 @@ let mode = null,
 let median, baseline, coverage, rate;
 function chooseSample(index) {
   if (!wasm) return;
-  original(sample(index), index, '', false);
+  original(index >= 3 ? sampleSheet([3, 6, 12][index - 3]) : sample(index), index, '', false);
 }
 function original(el, id, name, scaled) {
   sampleId = id;
@@ -601,15 +972,20 @@ function original(el, id, name, scaled) {
 }
 function setImage(el) {
   const { x, y, w, h } = region;
-  image = canvas(w, h);
+  pageImage = image = canvas(w, h);
   const ctx = image.getContext('2d');
   ctx.drawImage(el, x, y, w, h, 0, 0, w, h);
   const addr = wasm.prepare(w, h);
   if (!addr) throw Error('Invalid size');
   new Uint8Array(wasm.memory.buffer, addr, w * h * 4).set(ctx.getImageData(0, 0, w, h).data);
+  sheet = null;
+  selected = 1;
+  $('layout').value = '0';
   reset();
 }
 function reset() {
+  isolated = false;
+  sheet?.leads.forEach((l) => (l.zero = null));
   mode = null;
   marker = null;
   manualPitch = false;
@@ -627,6 +1003,7 @@ function analyze() {
   const sensitivity = Number($('sensitivity').value);
   $('value').textContent = sensitivity + '%';
   $('sensitivity').style.setProperty('--pct', sensitivity + '%');
+  if (analyzePage(sensitivity)) return;
   const ptr = wasm.analyze(sensitivity);
   if (!ptr) throw Error('Extraction failed');
   const state = new Float32Array(wasm.memory.buffer, ptr, image.width + 3);
@@ -644,22 +1021,25 @@ function update() {
     btn.setAttribute('aria-pressed', String(sampleId === Number(btn.dataset.sample))),
   );
   $('samplePng').hidden = sampleId === null;
-  const pitch = Number($('pitch').value),
+  const pitch = manualPitch || !sheet ? Number($('pitch').value) : autoPitch,
     speed = Number(document.querySelector('[name=speed]:checked').value);
   const gain = Number(document.querySelector('[name=gain]:checked').value);
   baseline = manualZero ?? median;
   rate = pitch * speed;
   const scaled = Number.isFinite(pitch) && pitch >= 0.5 && pitch <= 500;
-  const ptr = scaled ? wasm.calibrate(pitch, speed, gain, baseline) : 0;
-  samples = ptr ? new Float32Array(wasm.memory.buffer, ptr, image.width * 2).slice() : null;
+  samples =
+    scaled && !uncertain
+      ? calibrated(wasm, sheet ? selected : 0, image.width, pitch, speed, gain, baseline)
+      : null;
   $('duration').textContent = samples ? (image.width / rate).toFixed(2) + ' s' : '—';
   $('rate').textContent = samples ? Number(rate.toFixed(2)) + ' Hz' : '—';
   $('coverage').textContent = Number((coverage * 100).toFixed(1)) + '%';
-  const issue = coverage < 0.3 ? 'noTrace' : !samples ? 'noGrid' : null;
+  const issue = uncertain ? 'failLayout' : coverage < 0.3 ? 'noTrace' : !samples ? 'noGrid' : null;
   $('empty').hidden = !issue;
   $('empty').textContent = issue ? t(issue) : '';
   $('save').disabled = !!issue;
   const warnings = [];
+  sheetControls(issue, warnings);
   if (!issue && coverage < 0.995) warnings.push(t('warn'));
   if (reduced) warnings.push(t('resized') + ' · ' + source.width + ' × ' + source.height + ' px');
   $('alert').hidden = warnings.length === 0;
@@ -695,9 +1075,15 @@ $('ruler').onclick = () => tool('ruler');
 $('pick').onclick = () => tool('zero');
 $('photo').onclick = (e) => {
   const [x, y] = xy(e);
+  if (overview()) {
+    chooseCell(x, y);
+    return;
+  }
   const col = view.start + x * view.size - 0.5;
   if (mode === 'zero') {
-    manualZero = Math.max(0, Math.min(image.height - 1, y * image.height - 0.5));
+    const row = sheet ? sheet.leads[selected].viewTop + y * sheet.leads[selected].viewHeight : y * image.height;
+    manualZero = Math.max(0, Math.min(image.height - 1, row - 0.5));
+    if (sheet) sheet.leads[selected].zero = manualZero;
     cancelMode();
   } else if (mode === 'ruler') {
     if (marker === null) {
@@ -721,6 +1107,7 @@ $('autoGrid').onclick = () => {
   analyze();
 };
 $('autoZero').onclick = () => {
+  if (sheet) sheet.leads[selected].zero = null;
   manualZero = null;
   cancelMode();
 };
@@ -732,13 +1119,7 @@ $('sensitivity').oninput = analyze;
 all('input[type=radio]').forEach((el) => (el.onchange = update));
 $('reset').onclick = reset;
 $('save').onclick = () => {
-  if (!samples || $('save').disabled) return;
-  const lines = ['time_s,voltage_mV'];
-  for (let i = 0; i < samples.length; i += 2) {
-    const v = samples[i + 1];
-    lines.push(samples[i].toFixed(7) + ',' + (Number.isFinite(v) ? v.toFixed(6) : ''));
-  }
-  download(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), 'paperecg.csv');
+  if (!$('save').disabled) exportSignal(!!sheet);
 };
 function menu(open) {
   $('menu').hidden = !open;
@@ -775,7 +1156,7 @@ $('guide').onclick = () => $('instructions').showModal();
 all('.close').forEach((btn) => (btn.onclick = () => btn.closest('dialog').close()));
 document.querySelector('.cancel').onclick = cancelMode;
 language();
-const guarded = all('main button,main input');
+const guarded = all('main button,main input,main select');
 guarded.forEach((el) => (el.disabled = true));
 async function boot() {
   const embedded = $('embedded-wasm');
@@ -785,7 +1166,7 @@ async function boot() {
     : await (await fetch('paperecg.wasm')).arrayBuffer();
   wasm = (await WebAssembly.instantiate(binary)).instance.exports;
   guarded.forEach((el) => (el.disabled = false));
-  chooseSample(0);
+  chooseSample(3);
 }
 boot().catch((err) => {
   console.error(err);
