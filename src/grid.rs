@@ -23,7 +23,11 @@ pub(super) fn estimate(rgba: &[u8], w: usize, h: usize) -> Option<f32> {
             weighted += (red[i] - mean) * i as f32;
             i += 1;
         }
-        peaks.push(weighted / sum);
+        // Edge rulings can be truncated by a crop. Exclude their biased centers.
+        let center = weighted / sum;
+        if center > 1.5 && center < w as f32 - 2.5 {
+            peaks.push(center);
+        }
     }
     if peaks.len() < 10 {
         return None;

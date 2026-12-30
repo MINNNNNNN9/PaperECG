@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Digitize an isolated ECG strip in your browser. Inspect the extracted waveform, set the paper scale and export time and voltage as CSV. No upload.">
+<title>PaperECG · ECG digitizer</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header><nav class="frame">
+  <a class="brand" href="./"><img src="icon.svg" alt="" width="34" height="34">PaperECG</a>
+  <span class="version">v0.1.0</span>
+  <div class="navlinks">
+    <button id="guide" class="plain"><i data-icon="book"></i><span data-t="guide">Guide</span></button>
+    <button id="lang" class="plain"><i data-icon="globe"></i><span id="language">繁中</span></button>
+    <a class="plain" href="https://github.com/MINNNNNNN9/PaperECG" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><i data-icon="github"></i><span>GitHub</span><i data-icon="arrow"></i></a>
+  </div>
+</nav></header>
+<main class="frame">
+  <div class="intro">
+    <div><h1 data-t="title">ECG digitizer</h1>
+    <p data-t="subtitle">Convert a printed ECG strip into a digital waveform.</p></div>
+    <div class="actions">
+      <div class="chooser">
+        <button id="samples" class="secondary" aria-expanded="false" aria-controls="menu"><i data-icon="layers"></i><span data-t="samples">Samples</span><i data-icon="chevron"></i></button>
+        <div id="menu" hidden>
+          <button data-sample="0" data-t="sample0">Lead II</button>
+          <button data-sample="1" data-t="sample1">Baseline drift</button>
+          <button data-sample="2" data-t="sample2">Inverted trace</button>
+          <button id="samplePng"><i data-icon="download"></i><span data-t="png">Save sample PNG</span></button>
+        </div>
+      </div>
+      <button id="open" class="primary"><i data-icon="upload"></i><span data-t="open">Open image</span></button>
+      <input type="file" id="file" hidden accept="image/png,image/jpeg,image/webp">
+    </div>
+  </div>
+  <noscript>JavaScript and WebAssembly are required.</noscript>
+  <div id="alert" role="status" hidden></div>
+  <section class="workspace" aria-label="ECG">
+    <div class="plots">
+      <section class="card paper">
+        <div class="bar">
+          <h2><i data-icon="image"></i><span data-t="source">Source image</span></h2>
+          <span id="filename"></span>
+          <div class="tools">
+            <button class="plain" id="crop"><i data-icon="crop"></i><span data-t="crop">Crop</span></button>
+            <span class="divider"></span>
+            <label class="toggle"><span data-t="overlay">Overlay</span><input type="checkbox" id="overlay" role="switch"><span class="track"></span></label>
+          </div>
+        </div>
+        <div id="scan" class="scan"><canvas id="photo" aria-label="ECG"></canvas><div class="vline" hidden></div></div>
+        <div id="hint" hidden><span></span><button class="plain cancel" data-t="cancel">Cancel</button></div>
+      </section>
+      <section class="card output">
+        <div class="bar">
+          <h2><i data-icon="wave"></i><span data-t="result">Digitized signal</span></h2>
+          <div class="tools zoom">
+            <button class="square plain" id="minus" data-label="out"><i data-icon="minus"></i></button>
+            <button class="plain" id="zoom" data-label="fit">1×</button>
+            <button class="square plain" id="plus" data-label="in"><i data-icon="plus"></i></button>
+            <span class="divider"></span>
+            <button id="expand" class="square plain" data-label="expand"><i data-icon="expand"></i></button>
+          </div>
+        </div>
+        <div id="graph">
+          <canvas id="chart" aria-label="ECG signal"></canvas>
+          <div id="empty" hidden></div>
+          <div class="vline" hidden></div><div id="tip" hidden></div>
+        </div>
+        <div id="scrollbar" hidden><input type="range" id="position" min="0" max="1000" value="500" data-label="position"></div>
+        <div class="stats">
+          <span><i data-icon="clock"></i><span data-t="duration">Duration</span> <b id="duration">—</b></span>
+          <span><i data-icon="rate"></i><span data-t="rate">Sample rate</span> <b id="rate">—</b></span>
+          <span data-label="coverageHelp"><i data-icon="scan"></i><span data-t="coverage">Coverage</span> <b id="coverage">—</b></span>
+        </div>
+      </section>
+    </div>
+    <section class="card config">
+      <div class="bar">
+        <h2><i data-icon="settings"></i><span data-t="calibration">Calibration</span></h2>
+        <button class="plain" id="reset"><i data-icon="reset"></i><span data-t="reset">Reset</span></button>
+      </div>
+      <div class="fields">
+        <fieldset><legend><span data-t="speed">Paper speed</span><small>mm/s</small></legend>
+          <div class="segments">
+            <label><input type="radio" name="speed" value="25" checked><span>25</span></label>
+            <label><input type="radio" name="speed" value="50"><span>50</span></label>
+          </div>
+        </fieldset>
+        <fieldset><legend><span data-t="gain">Gain</span><small>mm/mV</small></legend>
+          <div class="segments">
+            <label><input type="radio" name="gain" value="5"><span>5</span></label>
+            <label><input type="radio" name="gain" value="10" checked><span>10</span></label>
+            <label><input type="radio" name="gain" value="20"><span>20</span></label>
+          </div>
+        </fieldset>
+        <div>
+          <div class="fieldTitle"><label for="pitch" data-t="pitch">Grid spacing</label><button class="mode" id="autoGrid" data-t="auto">Auto</button></div>
+          <div class="row">
+            <div class="input"><input type="number" min="0.5" max="500" step="any" id="pitch" inputmode="decimal" placeholder="—"><small>px/mm</small></div>
+            <button class="secondary square" id="ruler" data-label="ruler"><i data-icon="ruler"></i></button>
+          </div>
+        </div>
+        <div>
+          <div class="fieldTitle"><span data-t="zero">Baseline</span><button class="mode" id="autoZero" data-t="auto">Auto</button></div>
+          <button class="secondary" id="pick"><i data-icon="target"></i><span data-t="pick">Set on image</span></button>
+        </div>
+        <div>
+          <div class="fieldTitle"><label for="sensitivity" data-t="sensitivity">Trace sensitivity</label><output for="sensitivity" id="value">50%</output></div>
+          <input type="range" id="sensitivity" min="0" max="100" value="50">
+        </div>
+        <button class="primary" id="save" disabled><i data-icon="download"></i><span data-t="export">Export CSV</span></button>
+      </div>
+    </section>
+  </section>
+  <footer>
+    <span><i data-icon="shield"></i><span data-t="privacy">Processed locally. Images never leave your browser.</span></span>
+    <span data-t="warning">For research only. Not for clinical use.</span>
+  </footer>
+</main>
+<dialog id="editor">
+  <div class="bar"><h2 data-t="editor">Crop a single lead</h2><button class="plain square close" data-label="cancel"><i data-icon="x"></i></button></div>
+  <p data-t="editHelp">Drag around one horizontal strip. Exclude labels and calibration marks.</p>
+  <canvas id="cropCanvas"></canvas>
+  <div class="dialogActions">
+    <button id="rotate" class="secondary" data-label="rotate"><i data-icon="rotate"></i>90°</button>
+    <button id="full" class="secondary" data-t="full">Full image</button>
+    <div class="spacer"></div>
+    <button class="secondary close" data-t="cancel">Cancel</button>
+    <button class="primary" id="apply" data-t="apply">Apply crop</button>
+  </div>
+</dialog>
+<dialog id="instructions">
+  <div class="bar"><h2 data-t="how">Using PaperECG</h2><button class="plain square close" data-label="close"><i data-icon="x"></i></button></div>
+  <ol id="steps"></ol>
+  <p data-t="note">An experimental digitizer. Verify the trace and units against the original before using the data for research.</p>
+</dialog>
+<div id="drop" hidden data-t="drop">Drop an ECG image here</div>
+<script src="app.js"></script>
+</body>
+</html>

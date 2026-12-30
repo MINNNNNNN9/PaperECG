@@ -1,0 +1,141 @@
+let wasm,rows,samples,image,region,sampleId,filename,reduced;
+let mode=null,marker=null,autoPitch=0,manualPitch=false,manualZero=null;
+let median,baseline,coverage,rate;
+function chooseSample(index){
+ if(!wasm)return;
+ original(sample(index),index,'',false);
+}
+function original(el,id,name,scaled){
+ sampleId=id;filename=name;source=el;reduced=scaled;
+ rotation=0;region={x:0,y:0,w:el.width,h:el.height};
+ $('overlay').checked=false;
+ setImage(el);
+}
+function setImage(el){
+ const {x,y,w,h}=region;
+ image=canvas(w,h);
+ const ctx=image.getContext('2d');
+ ctx.drawImage(el,x,y,w,h,0,0,w,h);
+ const addr=wasm.prepare(w,h);
+ if(!addr)throw Error('Invalid size');
+ new Uint8Array(wasm.memory.buffer,addr,w*h*4).set(ctx.getImageData(0,0,w,h).data);
+ reset();
+}
+function reset(){
+ mode=null;marker=null;manualPitch=false;manualZero=null;
+ $('sensitivity').value=50;
+ document.querySelector('[name=speed][value="25"]').checked=true;
+ document.querySelector('[name=gain][value="10"]').checked=true;
+ $('position').value=500;$('position').style.setProperty('--pct','50%');
+ zoom=1;
+ analyze();zoomTo(1);
+}
+function analyze(){
+ const sensitivity=Number($('sensitivity').value);
+ $('value').textContent=sensitivity+'%';
+ $('sensitivity').style.setProperty('--pct',sensitivity+'%');
+ const ptr=wasm.analyze(sensitivity);
+ if(!ptr)throw Error('Extraction failed');
+ const state=new Float32Array(wasm.memory.buffer,ptr,image.width+3);
+ [autoPitch,median,coverage]=state;
+ rows=state.slice(3);
+ if(!manualPitch)$('pitch').value=autoPitch?Number(autoPitch.toFixed(3)):'';
+ update();
+}
+function update(){
+ if(!rows)return;
+ const name=sampleId===null?filename:t('sample'+sampleId)+' · '+t('synthetic');
+ $('filename').textContent=name;
+ $('filename').title=name+' ('+image.width+' × '+image.height+')';
+ all('[data-sample]').forEach(btn=>btn.setAttribute('aria-pressed',String(sampleId===Number(btn.dataset.sample))));
+ $('samplePng').hidden=sampleId===null;
+ const pitch=Number($('pitch').value),speed=Number(document.querySelector('[name=speed]:checked').value);
+ const gain=Number(document.querySelector('[name=gain]:checked').value);
+ baseline=manualZero??median;
+ rate=pitch*speed;
+ const scaled=Number.isFinite(pitch)&&pitch>=.5&&pitch<=500;
+ const ptr=scaled?wasm.calibrate(pitch,speed,gain,baseline):0;
+ samples=ptr?new Float32Array(wasm.memory.buffer,ptr,image.width*2).slice():null;
+ $('duration').textContent=samples?(image.width/rate).toFixed(2)+' s':'—';
+ $('rate').textContent=samples?Number(rate.toFixed(2))+' Hz':'—';
+ $('coverage').textContent=Number((coverage*100).toFixed(1))+'%';
+ const issue=coverage<.3?'noTrace':!samples?'noGrid':null;
+ $('empty').hidden=!issue;$('empty').textContent=issue?t(issue):'';
+ $('save').disabled=!!issue;
+ const warnings=[];
+ if(!issue&&coverage<.995)warnings.push(t('warn'));
+ if(reduced)warnings.push(t('resized')+' · '+source.width+' × '+source.height+' px');
+ $('alert').hidden=warnings.length===0;$('alert').textContent=warnings.join(' ');
+ for(const [id,manual] of [['autoGrid',manualPitch],['autoZero',manualZero!==null]]){
+   $(id).textContent=t(manual?'manual':'auto');
+   $(id).classList.toggle('manual',manual);
+   $(id).disabled=!manual;
+ }
+ $('hint').hidden=!mode;
+ $('hint').firstElementChild.textContent=t(mode==='zero'?'baseline':marker===null?'first':'second');
+ $('pick').setAttribute('aria-pressed',String(mode==='zero'));
+ $('ruler').setAttribute('aria-pressed',String(mode==='ruler'));
+ render();
+}
+function cancelMode(){mode=null;marker=null;update();}
+function tool(next){
+ mode=mode===next?null:next;marker=null;update();
+ if(mode)$('scan').scrollIntoView({block:'nearest'});
+}
+$('ruler').onclick=()=>tool('ruler');
+$('pick').onclick=()=>tool('zero');
+$('photo').onclick=e=>{
+ const [x,y]=xy(e);
+ const col=view.start+x*view.size-.5;
+ if(mode==='zero'){
+   manualZero=Math.max(0,Math.min(image.height-1,y*image.height-.5));cancelMode();
+ }else if(mode==='ruler'){
+   if(marker===null){marker=col;update();return;}
+   const pitch=(col-marker)/5;
+   if(pitch<.5||pitch>500){marker=col;update();return;}
+   $('pitch').value=Number(pitch.toFixed(3));manualPitch=true;cancelMode();
+ }
+};
+$('autoGrid').onclick=()=>{manualPitch=false;analyze();};
+$('autoZero').onclick=()=>{manualZero=null;cancelMode();};
+$('pitch').oninput=()=>{manualPitch=true;cancelMode();};
+$('sensitivity').oninput=analyze;
+all('input[type=radio]').forEach(el=>el.onchange=update);
+$('reset').onclick=reset;
+$('save').onclick=()=>{
+ if(!samples||$('save').disabled)return;
+ const lines=['time_s,voltage_mV'];
+ for(let i=0;i<samples.length;i+=2){
+   const v=samples[i+1];
+   lines.push(samples[i].toFixed(7)+','+(Number.isFinite(v)?v.toFixed(6):''));
+ }
+ download(new Blob([lines.join('\n')+'\n'],{type:'text/csv'}),'paperecg.csv');
+};
+function menu(open){
+ $('menu').hidden=!open;$('samples').setAttribute('aria-expanded',String(open));
+}
+$('samples').onclick=()=>menu($('menu').hidden);
+all('[data-sample]').forEach(btn=>btn.onclick=()=>{menu(false);chooseSample(Number(btn.dataset.sample));});
+$('samplePng').onclick=()=>{menu(false);source.toBlob(blob=>download(blob,'paperecg-sample.png'));};
+document.addEventListener('click',e=>{if(!e.target.closest('.chooser'))menu(false);});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){
+   menu(false);
+   if(document.querySelector('.large'))$('expand').click();
+   if(mode)cancelMode();
+ }
+});
+$('lang').onclick=()=>{zh=!zh;language();update();};
+$('guide').onclick=()=>$('instructions').showModal();
+all('.close').forEach(btn=>btn.onclick=()=>btn.closest('dialog').close());
+document.querySelector('.cancel').onclick=cancelMode;
+language();
+const guarded=all('main button,main input');
+guarded.forEach(el=>el.disabled=true);
+async function boot(){
+ const binary=await (await fetch('paperecg.wasm')).arrayBuffer();
+ wasm=(await WebAssembly.instantiate(binary)).instance.exports;
+ guarded.forEach(el=>el.disabled=false);
+ chooseSample(0);
+}
+boot().catch(err=>{console.error(err);$('alert').hidden=false;$('alert').textContent=t('error');});
