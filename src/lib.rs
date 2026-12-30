@@ -1,6 +1,8 @@
 //! Deterministic digitization of an isolated, horizontal rhythm strip.
 //! Pixel coordinates refer to the image supplied to `extract`.
 mod grid;
+mod sheet;
+pub use sheet::{split_sheet, Lead, Sheet};
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 

@@ -9,6 +9,7 @@ struct Buffer {
     w: usize,
     h: usize,
     trace: Option<Trace>,
+    sheet: Option<crate::Sheet>,
     output: Vec<f32>,
 }
 thread_local! {
@@ -19,6 +20,7 @@ thread_local! {
 pub extern "C" fn prepare(w: usize, h: usize) -> *mut u8 {
     DATA.with_borrow_mut(|b| {
         b.trace = None;
+        b.sheet = None;
         if !valid_dimensions(w, h) {
             b.w = 0;
             b.h = 0;
@@ -34,6 +36,7 @@ pub extern "C" fn prepare(w: usize, h: usize) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn analyze(sensitivity: u8) -> *const f32 {
     DATA.with_borrow_mut(|b| {
+        b.sheet = None;
         b.trace = extract(&b.image, b.w, b.h, sensitivity);
         let Some(t) = b.trace.as_ref() else {
             return std::ptr::null();
@@ -46,15 +49,57 @@ pub extern "C" fn analyze(sensitivity: u8) -> *const f32 {
     })
 }
 
+// Header: layout row count, ignored rhythm count, pitch, total float count.
+// Each of the 12 entries holds x, y, width, height, baseline, coverage, nominal row bounds, then
+// one crop-relative trace position for each column of that lead.
+#[no_mangle]
+pub extern "C" fn analyze_sheet(sensitivity: u8, forced: usize) -> *const f32 {
+    DATA.with_borrow_mut(|b| {
+        b.trace = None;
+        b.sheet = crate::split_sheet(&b.image, b.w, b.h, sensitivity, forced);
+        let Some(sheet) = b.sheet.as_ref() else {
+            return std::ptr::null();
+        };
+        b.output.clear();
+        b.output.extend([
+            sheet.row_count as f32,
+            sheet.rhythm_rows as f32,
+            sheet.pitch.unwrap_or(0.),
+            0.,
+        ]);
+        for lead in &sheet.leads {
+            let t = &lead.trace;
+            b.output.extend([
+                lead.x as f32,
+                lead.y as f32,
+                t.rows.len() as f32,
+                lead.height as f32,
+                t.baseline,
+                t.coverage,
+                lead.band.0 as f32,
+                lead.band.1 as f32,
+            ]);
+            b.output.extend_from_slice(&t.rows);
+        }
+        b.output[3] = b.output.len() as f32;
+        b.output.as_ptr()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn calibrate(
     pixels_per_mm: f32,
     mm_per_second: f32,
     mm_per_mv: f32,
     baseline_y: f32,
+    index: usize,
 ) -> *const f32 {
     DATA.with_borrow_mut(|b| {
-        let Some(t) = b.trace.as_ref() else {
+        let trace = match &b.sheet {
+            Some(sheet) => sheet.leads.get(index).map(|l| &l.trace),
+            None => b.trace.as_ref(),
+        };
+        let Some(t) = trace else {
             return std::ptr::null();
         };
         let scale = Calibration {

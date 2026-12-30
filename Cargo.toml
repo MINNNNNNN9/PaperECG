@@ -1,9 +1,9 @@
 [package]
 name = "paperecg"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
-description = "Local digitization of single-lead ECG strips"
+description = "Local digitization of ECG strips and standard 12-lead sheets"
 repository = "https://github.com/MINNNNNNN9/PaperECG"
 license = "MIT"
 
