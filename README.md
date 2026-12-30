@@ -1,28 +1,48 @@
 # PaperECG
 
-**Turn a printed ECG strip into a time–voltage CSV in your browser.** A small Rust engine compiled to WebAssembly traces dark ink, estimates red grid spacing and converts pixels into seconds and millivolts. All image processing runs on your device.
+**Digitize 12-lead ECG sheets and single strips in your browser.** A small Rust engine compiled to WebAssembly traces dark ink, estimates red grid spacing and converts pixels into seconds and millivolts. All image processing runs on your device.
 
-[**Open the live demo**](https://minnnnnnn9.github.io/PaperECG/) · [Offline HTML](https://minnnnnnn9.github.io/PaperECG/PaperECG-offline.html) · [繁體中文](README.zh-TW.md) · [MIT license](LICENSE)
+[**Open the live demo**](https://minnnnnnn9.github.io/PaperECG/) · [Offline HTML](https://minnnnnnn9.github.io/PaperECG/PaperECG-offline.html) · [繁體中文](README.zh-TW.md) · [PTB-XL results](bench/README.md) · [MIT license](LICENSE)
 
-[![The PaperECG workbench comparing a synthetic paper strip with its extracted waveform](docs/workbench.png)](https://minnnnnnn9.github.io/PaperECG/)
+[![The PaperECG workbench comparing a synthetic 12-lead sheet with its extracted waveform](docs/workbench.png)](https://minnnnnnn9.github.io/PaperECG/)
 
 ## Try it in 30 seconds
 
-1. Open the [demo](https://minnnnnnn9.github.io/PaperECG/). The built-in synthetic Lead II strip goes through the same image processing as your own files.
+1. Open the [demo](https://minnnnnnn9.github.io/PaperECG/). The default synthetic sheet goes through the same pixel-based detection as a local image. Click a trace or one of the 12 lead buttons to inspect it.
 2. Turn on **Overlay** and drag the divider across a peak. Zoom in to check how the blue trace follows the ink.
-3. Switch paper speed between 25 and 50 mm/s. The same pixels now represent half as much time. Reset to 25 mm/s and select **Export CSV**.
+3. Switch paper speed between 25 and 50 mm/s. The same pixels now represent half as much time. Reset to 25 mm/s, check the lead order and select **Export 12 leads · CSV**.
 
 To work offline, select **Guide → Download offline app** and open the saved HTML in a modern browser. The file includes the WebAssembly engine, UI and font. The hosted app fetches static assets from GitHub Pages. It has no image upload endpoint, analytics, remote model or third-party runtime CDN.
 
-## Digitize a strip
+## Working with a 12-lead sheet
+
+Auto-detect looks for evenly spaced rows, estimates the horizontal signal extent and divides it into equal-width columns. It supports **3 × 4, 6 × 2 and 12 × 1** sheets, with or without one extra rhythm row at the bottom. The extra row is excluded. To process it separately, crop that strip.
+
+| Layout | Conventional order |
+| --- | --- |
+| 3 × 4 | I, aVR, V1, V4 / II, aVL, V2, V5 / III, aVF, V3, V6 |
+| 6 × 2 | I, II, III, aVR, aVL, aVF on the left and V1–V6 on the right |
+| 12 × 1 | I, II, III, aVR, aVL, aVF, V1–V6 from top to bottom |
+
+**Names are inferred from position.** Compare them with the original using **Check order**. Choosing another name swaps the two labels. No text recognition or polarity correction is performed. If detection fails, crop tightly to the 12 primary cells and choose the layout manually. Manual mode uses equal-height rows across the entire crop.
+
+Use **Isolate** to inspect the selected lead, or turn on the overlay to review all 12. The chart and stats refer to the selected lead. Paper speed, gain and grid scale apply to the sheet. Baselines are independent. The small download button saves one lead. The main button exports a long-form CSV with `lead,time_s,voltage_mV`. Every lead starts at **its own zero**. Different printed columns may represent different time windows. The file makes no simultaneity assumption.
+
+## PTB-XL reconstruction benchmark
+
+We rendered 100 held-out [PhysioNet PTB-XL](https://doi.org/10.13026/kfzx-aw45) recordings from 100 patients in four conditions each. On these 400 **simulated paper pages**, v0.2.0 located all 12 lead cells on 397 pages. Across 4,764 scored segments, median Pearson r was **0.9815** and median voltage RMSE was **49.7 µV**. Counting failed pages, 4,424 of 4,800 segments reached r ≥ 0.90. All 12 segments met that threshold on 242 of 400 pages.
+
+Closely spaced 12 × 1 sheets were the most difficult. Inspect V2–V5 carefully for contamination from adjacent rows. These results measure waveform recovery on generated images. Real-world scan performance and clinical accuracy remain untested. [Methods, failures and per-lead results](bench/README.md).
+
+## Image and calibration tips
 
 - **Open** or drop a PNG, JPEG or WebP up to 20 MB. Flat scans with a dark, continuous waveform and light red grid work best. Images are scaled down if they exceed 8 million pixels or 8192 pixels per side.
-- **Crop** one horizontal lead, excluding text, neighboring traces and calibration pulses. Rotate in 90° steps if needed. Applying a crop resets calibration.
+- **Crop** out headers and calibration pulses as needed. For a single strip, exclude neighboring traces and text. Rotate in 90° steps if needed. Applying a crop resets calibration.
 - **Calibrate** paper speed (25 or 50 mm/s) and gain (5, 10 or 20 mm/mV) from the printout. Confirm that the estimated spacing corresponds to a **1 mm minor square**. Faint minor lines can leave only the 5 mm rulings visible and cause a fivefold scale error. Use the ruler to click the left and right edges of a known 5 mm square or enter pixels/mm for the working image.
 - **Check the baseline**. The automatic zero is the median trace height. Use **Set on image** to pick a known isoelectric point. Adjust sensitivity to recover faint lines and verify the overlay again.
 - **Export** one sample per column of the cropped working image. Missing voltages stay blank. Coverage is the fraction of columns with detected ink. Even 100% coverage can follow the wrong line. Export requires a valid scale and at least 30% coverage.
 
-**Research prototype.** No clinical validation, diagnosis, automatic 12-lead separation, perspective correction or waveform interpretation. Both axes must have the same physical pixel scale. Shadows, colored ink, dark grids, thick strokes and overlapping leads may distort peaks or produce a plausible but incorrect trace. Always check against the original.
+**Research prototype.** No clinical validation, diagnosis, perspective correction or waveform interpretation. Both axes must have the same physical pixel scale. Shadows, colored ink, dark grids, thick strokes and overlapping leads may distort peaks or produce a plausible but incorrect trace. Always check against the original.
 
 ## What the CSV represents
 
@@ -31,10 +51,11 @@ To work offline, select **Guide → Download offline app** and open the saved HT
 | `time_s` | Zero-based column / (pixels per mm × paper speed in mm/s) |
 | `voltage_mV` | (baseline row − trace row) / (pixels per mm × gain in mm/mV) |
 
-The displayed sample rate reflects the raster resolution. The original recorder's sample rate cannot be inferred from these pixels. At 20 px/mm and 25 mm/s, the 2500-column sample has 500 samples/s. Its timestamps span 0 to 4.998 s.
+The displayed sample rate reflects the raster resolution. The original recorder's sample rate cannot be inferred from these pixels. At 20 px/mm and 25 mm/s, the 2500-column single-strip sample has 500 samples/s. Its timestamps span 0 to 4.998 s.
 
 ## How it works
 
+- [Sheet segmentation](src/sheet.rs) filters small connected components, counts columns with ink in sliding vertical bands and locates regularly spaced rows. Separate strokes can extend beyond the nominal band.
 - [Rust extraction](src/lib.rs) uses the brightest color channel to reduce grid interference, thresholds against the paper brightness and collects vertical runs of dark pixels. Dynamic programming favors dark, connected runs, then takes their intensity-weighted centers. Missing columns split the path.
 - [Grid estimation](src/grid.rs) projects red excess along columns and checks that neighboring line spacings agree. Ambiguous estimates require manual calibration.
 - [Wasm bridge](src/wasm.rs) exposes owned buffers for RGBA input and numeric output. The [browser UI](web/) handles local image decoding, crop selection, canvas rendering and CSV download. There are no third-party Rust dependencies.
@@ -64,7 +85,7 @@ python -m playwright install chromium
 python tests/browser.py
 ```
 
-The [Rust tests](tests/strip.rs) exercise generated strips with known coordinates, spurious marks and gaps. The [browser tests](tests/browser.py) import independent PNG, JPEG and WebP fixtures, check calibration and CSV output, exercise the controls and check for network requests during interaction. These synthetic checks do not establish accuracy on patient recordings.
+The [Rust tests](tests/) exercise generated strips with known coordinates, spurious marks and gaps. The [browser tests](tests/browser.py) import independent PNG, JPEG and WebP fixtures, check calibration and CSV output, exercise the controls and check for network requests during interaction. These synthetic checks do not establish accuracy on patient recordings.
 
 ## Contributing
 
