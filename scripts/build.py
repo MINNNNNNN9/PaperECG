@@ -22,11 +22,11 @@ def encode(name):
 
 # The portable edition opens from file:// and has no network dependencies.
 css = (DIST/'app.css').read_text().replace('url(inter.woff2)', 'url(data:font/woff2;base64,' + encode('inter.woff2') + ')')
-js = js.replace("await (await fetch('paperecg.wasm')).arrayBuffer()", "Uint8Array.from(atob('" + encode('paperecg.wasm') + "'), c=>c.charCodeAt(0))")
+embedded = '<script type="application/octet-stream" id="embedded-wasm">'+encode('paperecg.wasm')+'</script>'
 html = (DIST/'index.html').read_text().replace('icon.svg','data:image/svg+xml;base64,'+encode('icon.svg'))
 html = html.replace("script-src 'self'", "script-src 'unsafe-inline'").replace("connect-src 'self'", "connect-src 'none'")
 html = html.replace('<link rel="stylesheet" href="app.css">', '<style>'+css+'</style>')
-html = html.replace('<script src="app.js"></script>', '<script>'+js+'</script>')
+html = html.replace('<script src="app.js"></script>', embedded+'<script>'+js+'</script>')
 html = html.replace('<a class="brand" href="./">','<a class="brand" href="#">')
 licenses = (DIST/'Inter-LICENSE.txt').read_text()+'\n'+(DIST/'LICENSE.txt').read_text()
 (DIST/'PaperECG-offline.html').write_text(html+'\n<!--\n'+licenses+'\n-->\n')

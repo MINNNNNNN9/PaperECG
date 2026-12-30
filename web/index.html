@@ -52,6 +52,11 @@
           </div>
         </div>
         <div id="scan" class="scan"><canvas id="photo" aria-label="ECG"></canvas><div class="vline" hidden></div></div>
+        <div id="compare" hidden>
+          <span data-t="original">Original</span>
+          <input type="range" id="split" min="0" max="100" value="50" data-label="compare">
+          <span data-t="traced">Traced</span>
+        </div>
         <div id="hint" hidden><span></span><button class="plain cancel" data-t="cancel">Cancel</button></div>
       </section>
       <section class="card output">
@@ -137,6 +142,7 @@
   <div class="bar"><h2 data-t="how">Using PaperECG</h2><button class="plain square close" data-label="close"><i data-icon="x"></i></button></div>
   <ol id="steps"></ol>
   <p data-t="note">An experimental digitizer. Verify the trace and units against the original before using the data for research.</p>
+  <a id="offline" class="secondary" href="PaperECG-offline.html" download><i data-icon="download"></i><span data-t="offline">Download offline app</span></a>
 </dialog>
 <div id="drop" hidden data-t="drop">Drop an ECG image here</div>
 <script src="app.js"></script>
