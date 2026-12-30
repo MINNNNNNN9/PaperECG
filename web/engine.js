@@ -1,0 +1,26 @@
+// Shared by the browser and the PTB-XL benchmark. Copy views before Wasm
+// grows its memory. Boxes use working image coordinates, rows use local y.
+const leadNames = ['I', 'II', 'III', 'aVR', 'aVL', 'aVF', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'];
+
+function readSheet(engine, sensitivity, forced = 0) {
+  const ptr = engine.analyze_sheet(sensitivity, forced);
+  if (!ptr) return null;
+  const [count, rhythm, pitch, len] = new Float32Array(engine.memory.buffer, ptr, 4);
+  const data = new Float32Array(engine.memory.buffer, ptr, len);
+  let offset = 4;
+  const leads = leadNames.map((name) => {
+    const [x, y, w, h, median, coverage, top, bottom] = data.subarray(offset, offset + 8);
+    offset += 8;
+    const rows = data.slice(offset, offset + w);
+    offset += w;
+    return { name, x, y, w, h, median, coverage, top, bottom, rows, zero: null };
+  });
+  return { count, rhythm, pitch, leads };
+}
+
+function calibrated(engine, index, size, pitch, speed, gain, zero) {
+  const ptr = engine.calibrate(pitch, speed, gain, zero, index);
+  return ptr ? new Float32Array(engine.memory.buffer, ptr, size * 2).slice() : null;
+}
+
+if (typeof module !== 'undefined') module.exports = { leadNames, readSheet, calibrated };

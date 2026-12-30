@@ -7,7 +7,7 @@ let mode = null,
 let median, baseline, coverage, rate;
 function chooseSample(index) {
   if (!wasm) return;
-  original(sample(index), index, '', false);
+  original(index >= 3 ? sampleSheet([3, 6, 12][index - 3]) : sample(index), index, '', false);
 }
 function original(el, id, name, scaled) {
   sampleId = id;
@@ -24,15 +24,20 @@ function original(el, id, name, scaled) {
 }
 function setImage(el) {
   const { x, y, w, h } = region;
-  image = canvas(w, h);
+  pageImage = image = canvas(w, h);
   const ctx = image.getContext('2d');
   ctx.drawImage(el, x, y, w, h, 0, 0, w, h);
   const addr = wasm.prepare(w, h);
   if (!addr) throw Error('Invalid size');
   new Uint8Array(wasm.memory.buffer, addr, w * h * 4).set(ctx.getImageData(0, 0, w, h).data);
+  sheet = null;
+  selected = 1;
+  $('layout').value = '0';
   reset();
 }
 function reset() {
+  isolated = false;
+  sheet?.leads.forEach((l) => (l.zero = null));
   mode = null;
   marker = null;
   manualPitch = false;
@@ -50,6 +55,7 @@ function analyze() {
   const sensitivity = Number($('sensitivity').value);
   $('value').textContent = sensitivity + '%';
   $('sensitivity').style.setProperty('--pct', sensitivity + '%');
+  if (analyzePage(sensitivity)) return;
   const ptr = wasm.analyze(sensitivity);
   if (!ptr) throw Error('Extraction failed');
   const state = new Float32Array(wasm.memory.buffer, ptr, image.width + 3);
@@ -67,22 +73,25 @@ function update() {
     btn.setAttribute('aria-pressed', String(sampleId === Number(btn.dataset.sample))),
   );
   $('samplePng').hidden = sampleId === null;
-  const pitch = Number($('pitch').value),
+  const pitch = manualPitch || !sheet ? Number($('pitch').value) : autoPitch,
     speed = Number(document.querySelector('[name=speed]:checked').value);
   const gain = Number(document.querySelector('[name=gain]:checked').value);
   baseline = manualZero ?? median;
   rate = pitch * speed;
   const scaled = Number.isFinite(pitch) && pitch >= 0.5 && pitch <= 500;
-  const ptr = scaled ? wasm.calibrate(pitch, speed, gain, baseline) : 0;
-  samples = ptr ? new Float32Array(wasm.memory.buffer, ptr, image.width * 2).slice() : null;
+  samples =
+    scaled && !uncertain
+      ? calibrated(wasm, sheet ? selected : 0, image.width, pitch, speed, gain, baseline)
+      : null;
   $('duration').textContent = samples ? (image.width / rate).toFixed(2) + ' s' : '—';
   $('rate').textContent = samples ? Number(rate.toFixed(2)) + ' Hz' : '—';
   $('coverage').textContent = Number((coverage * 100).toFixed(1)) + '%';
-  const issue = coverage < 0.3 ? 'noTrace' : !samples ? 'noGrid' : null;
+  const issue = uncertain ? 'failLayout' : coverage < 0.3 ? 'noTrace' : !samples ? 'noGrid' : null;
   $('empty').hidden = !issue;
   $('empty').textContent = issue ? t(issue) : '';
   $('save').disabled = !!issue;
   const warnings = [];
+  sheetControls(issue, warnings);
   if (!issue && coverage < 0.995) warnings.push(t('warn'));
   if (reduced) warnings.push(t('resized') + ' · ' + source.width + ' × ' + source.height + ' px');
   $('alert').hidden = warnings.length === 0;
@@ -118,9 +127,15 @@ $('ruler').onclick = () => tool('ruler');
 $('pick').onclick = () => tool('zero');
 $('photo').onclick = (e) => {
   const [x, y] = xy(e);
+  if (overview()) {
+    chooseCell(x, y);
+    return;
+  }
   const col = view.start + x * view.size - 0.5;
   if (mode === 'zero') {
-    manualZero = Math.max(0, Math.min(image.height - 1, y * image.height - 0.5));
+    const row = sheet ? sheet.leads[selected].viewTop + y * sheet.leads[selected].viewHeight : y * image.height;
+    manualZero = Math.max(0, Math.min(image.height - 1, row - 0.5));
+    if (sheet) sheet.leads[selected].zero = manualZero;
     cancelMode();
   } else if (mode === 'ruler') {
     if (marker === null) {
@@ -144,6 +159,7 @@ $('autoGrid').onclick = () => {
   analyze();
 };
 $('autoZero').onclick = () => {
+  if (sheet) sheet.leads[selected].zero = null;
   manualZero = null;
   cancelMode();
 };
@@ -155,13 +171,7 @@ $('sensitivity').oninput = analyze;
 all('input[type=radio]').forEach((el) => (el.onchange = update));
 $('reset').onclick = reset;
 $('save').onclick = () => {
-  if (!samples || $('save').disabled) return;
-  const lines = ['time_s,voltage_mV'];
-  for (let i = 0; i < samples.length; i += 2) {
-    const v = samples[i + 1];
-    lines.push(samples[i].toFixed(7) + ',' + (Number.isFinite(v) ? v.toFixed(6) : ''));
-  }
-  download(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), 'paperecg.csv');
+  if (!$('save').disabled) exportSignal(!!sheet);
 };
 function menu(open) {
   $('menu').hidden = !open;
@@ -198,7 +208,7 @@ $('guide').onclick = () => $('instructions').showModal();
 all('.close').forEach((btn) => (btn.onclick = () => btn.closest('dialog').close()));
 document.querySelector('.cancel').onclick = cancelMode;
 language();
-const guarded = all('main button,main input');
+const guarded = all('main button,main input,main select');
 guarded.forEach((el) => (el.disabled = true));
 async function boot() {
   const embedded = $('embedded-wasm');
@@ -208,7 +218,7 @@ async function boot() {
     : await (await fetch('paperecg.wasm')).arrayBuffer();
   wasm = (await WebAssembly.instantiate(binary)).instance.exports;
   guarded.forEach((el) => (el.disabled = false));
-  chooseSample(0);
+  chooseSample(3);
 }
 boot().catch((err) => {
   console.error(err);

@@ -14,7 +14,7 @@ for filename in ['index.html', 'app.css', 'icon.svg', 'inter.woff2', 'Inter-LICE
 shutil.copyfile(ROOT / 'LICENSE', DIST / 'LICENSE.txt')
 shutil.copyfile(ROOT / 'target/wasm32-unknown-unknown/release/paperecg.wasm', DIST / 'paperecg.wasm')
 (DIST / '.nojekyll').touch()
-js = "(() => {\n'use strict';\n" + '\n'.join((WEB / f'{name}.js').read_text() for name in ('interface','strip','plot','app')) + '\n})();'
+js = "(() => {\n'use strict';\n" + '\n'.join((WEB / f'{name}.js').read_text() for name in ('interface','engine','strip','plot','sheet','app')) + '\n})();'
 (DIST / 'app.js').write_text(js)
 
 def encode(name):

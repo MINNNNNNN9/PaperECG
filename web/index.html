@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="description" content="Digitize an isolated ECG strip in your browser. Inspect the extracted waveform, set the paper scale and export time and voltage as CSV. No upload.">
+<meta name="description" content="Digitize 12-lead ECG sheets and rhythm strips in your browser with Rust and WebAssembly. Review each lead, calibrate the grid and export CSV. No upload.">
 <title>PaperECG · ECG digitizer</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="app.css">
@@ -12,7 +12,7 @@
 <body>
 <header><nav class="frame">
   <a class="brand" href="./"><img src="icon.svg" alt="" width="34" height="34">PaperECG</a>
-  <span class="version">v0.1.0</span>
+  <span class="version">v0.2.0</span>
   <div class="navlinks">
     <button id="guide" class="plain"><i data-icon="book"></i><span data-t="guide">Guide</span></button>
     <button id="lang" class="plain"><i data-icon="globe"></i><span id="language">繁中</span></button>
@@ -22,11 +22,14 @@
 <main class="frame">
   <div class="intro">
     <div><h1 data-t="title">ECG digitizer</h1>
-    <p data-t="subtitle">Convert a printed ECG strip into a digital waveform.</p></div>
+    <p data-t="subtitle">Digitize 12-lead ECG sheets and rhythm strips in your browser.</p></div>
     <div class="actions">
       <div class="chooser">
         <button id="samples" class="secondary" aria-expanded="false" aria-controls="menu"><i data-icon="layers"></i><span data-t="samples">Samples</span><i data-icon="chevron"></i></button>
         <div id="menu" hidden>
+          <button data-sample="3" data-t="sample3">12 leads · 3 × 4</button>
+          <button data-sample="4" data-t="sample4">12 leads · 6 × 2</button>
+          <button data-sample="5" data-t="sample5">12 leads · 12 × 1</button>
           <button data-sample="0" data-t="sample0">Lead II</button>
           <button data-sample="1" data-t="sample1">Baseline drift</button>
           <button data-sample="2" data-t="sample2">Inverted trace</button>
@@ -46,6 +49,7 @@
           <h2><i data-icon="image"></i><span data-t="source">Source image</span></h2>
           <span id="filename"></span>
           <div class="tools">
+            <button class="plain" id="focusLead" hidden></button>
             <button class="plain" id="crop"><i data-icon="crop"></i><span data-t="crop">Crop</span></button>
             <span class="divider"></span>
             <label class="toggle"><span data-t="overlay">Overlay</span><input type="checkbox" id="overlay" role="switch"><span class="track"></span></label>
@@ -58,11 +62,17 @@
           <span data-t="traced">Traced</span>
         </div>
         <div id="hint" hidden><span></span><button class="plain cancel" data-t="cancel">Cancel</button></div>
+        <div id="leadbar" hidden>
+          <div id="leadbuttons" role="group" aria-label="ECG leads"></div>
+          <button class="plain" id="mapping" data-t="mapping">Check order</button>
+        </div>
       </section>
       <section class="card output">
         <div class="bar">
           <h2><i data-icon="wave"></i><span data-t="result">Digitized signal</span></h2>
+          <span id="activeLead" hidden></span>
           <div class="tools zoom">
+            <button id="saveOne" class="square plain" data-label="exportLead" hidden><i data-icon="download"></i></button>
             <button class="square plain" id="minus" data-label="out"><i data-icon="minus"></i></button>
             <button class="plain" id="zoom" data-label="fit">1×</button>
             <button class="square plain" id="plus" data-label="in"><i data-icon="plus"></i></button>
@@ -89,6 +99,17 @@
         <button class="plain" id="reset"><i data-icon="reset"></i><span data-t="reset">Reset</span></button>
       </div>
       <div class="fields">
+        <div>
+          <div class="fieldTitle"><label for="layout" data-t="layout">Lead layout</label><span id="detected"></span></div>
+          <select id="layout">
+            <option value="0" data-t="automatic">Auto-detect</option>
+            <option value="1" data-t="single">Single strip</option>
+            <option value="3">3 × 4</option>
+            <option value="6">6 × 2</option>
+            <option value="12">12 × 1</option>
+          </select>
+          <small id="layoutInfo" hidden></small>
+        </div>
         <fieldset><legend><span data-t="speed">Paper speed</span><small>mm/s</small></legend>
           <div class="segments">
             <label><input type="radio" name="speed" value="25" checked><span>25</span></label>
@@ -126,6 +147,17 @@
     <span data-t="warning">For research only. Not for clinical use.</span>
   </footer>
 </main>
+<dialog id="order">
+  <div class="bar"><h2 data-t="mapping">Check order</h2><button class="plain square close" data-label="cancel"><i data-icon="x"></i></button></div>
+  <p data-t="orderHelp"></p>
+  <canvas id="mapPreview"></canvas>
+  <div id="names"></div>
+  <div class="dialogActions">
+    <button id="standard" class="secondary" data-t="standard">Standard order</button>
+    <div class="spacer"></div>
+    <button class="primary" id="confirmNames" data-t="confirmNames">Apply labels</button>
+  </div>
+</dialog>
 <dialog id="editor">
   <div class="bar"><h2 data-t="editor">Crop a single lead</h2><button class="plain square close" data-label="cancel"><i data-icon="x"></i></button></div>
   <p data-t="editHelp">Drag around one horizontal strip. Exclude labels and calibration marks.</p>
@@ -143,6 +175,7 @@
   <ol id="steps"></ol>
   <p data-t="note">An experimental digitizer. Verify the trace and units against the original before using the data for research.</p>
   <a id="offline" class="secondary" href="PaperECG-offline.html" download><i data-icon="download"></i><span data-t="offline">Download offline app</span></a>
+  <a class="secondary" id="metrics" target="_blank" rel="noopener noreferrer" href="https://github.com/MINNNNNNN9/PaperECG/blob/main/bench/README.md" data-t="metrics">PTB-XL results</a>
 </dialog>
 <div id="drop" hidden data-t="drop">Drop an ECG image here</div>
 <script src="app.js"></script>

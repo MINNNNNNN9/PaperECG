@@ -1007,3 +1007,173 @@ body:has(.large) {
     padding: 15px 1px;
   }
 }
+
+/* Sheet overview and per-lead review */
+#layout,
+#names select {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  background: white;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #d4dce9;
+  border-radius: 8px;
+  height: 38px;
+  padding: 0 9px;
+  cursor: pointer;
+}
+#detected,
+#activeLead {
+  background: #edf3ff;
+  color: #2158d5;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 8px;
+}
+#layoutInfo {
+  display: block;
+  font-size: 12px;
+  margin-top: 7px;
+  line-height: 1.4;
+}
+.scan.sheet canvas {
+  height: auto;
+  aspect-ratio: var(--aspect);
+  min-height: 190px;
+  max-height: 475px;
+  cursor: pointer;
+}
+#leadbar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 15px 19px -3px;
+}
+#leadbuttons {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 5px;
+  flex: 1;
+}
+#leadbuttons button {
+  font-size: 12px;
+  font-weight: 570;
+  color: #485672;
+  height: 32px;
+  border-radius: 7px;
+  background: var(--muted);
+}
+#leadbuttons button:hover {
+  background: #e7efff;
+}
+#leadbuttons button[aria-pressed='true'] {
+  background: var(--blue);
+  color: white;
+}
+#leadbuttons button.weak {
+  box-shadow: inset 0 0 0 2px #da7100;
+}
+#mapping,
+#focusLead {
+  color: var(--blue);
+  font-size: 12.5px;
+}
+#mapPreview {
+  display: block;
+  max-height: 32vh;
+  max-width: 100%;
+  margin: 12px auto;
+}
+#names {
+  display: grid;
+  gap: 7px;
+  margin: 16px 0;
+}
+#metrics {
+  margin-top: 18px;
+}
+@media (min-width: 901px) {
+  .fields {
+    gap: 15px;
+    padding-block: 17px;
+  }
+  .fieldTitle,
+  legend {
+    margin-bottom: 7px;
+  }
+  .config {
+    align-self: start;
+    min-height: 100%;
+  }
+  .workspace:has(.scan.sheet) .config {
+    min-height: 0;
+    align-self: stretch;
+  }
+  .workspace:has(.scan.sheet) .fields {
+    justify-content: flex-start;
+    gap: 22px;
+  }
+  .workspace:has(.scan.sheet) #save {
+    margin-top: auto;
+  }
+}
+@media (max-width: 1040px) {
+  #leadbuttons {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  #leadbar {
+    margin-inline: 13px;
+  }
+}
+@media (max-width: 900px) {
+  .fields > div:first-child {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 680px) {
+  #leadbar {
+    flex-direction: column;
+    gap: 3px;
+    align-items: stretch;
+    margin: 10px 10px -4px;
+  }
+  #leadbuttons button {
+    height: 36px;
+  }
+  .scan.sheet canvas {
+    min-height: 156px;
+    max-height: 370px;
+  }
+  #names select {
+    padding: 0 2px;
+  }
+  .zoom .divider {
+    display: none;
+  }
+  #activeLead {
+    font-size: 11px;
+    padding: 3px 5px;
+  }
+  #focusLead {
+    font-size: 12px;
+  }
+  .bar .tools {
+    gap: 1px;
+  }
+}
+@media (max-width: 400px) {
+  .bar:has(#activeLead:not([hidden])) h2 svg,
+  .bar:has(#focusLead:not([hidden])) h2 svg {
+    display: none;
+  }
+  .zoom button.plain.square {
+    width: 25px;
+  }
+  .bar:has(#activeLead:not([hidden])) h2,
+  .bar:has(#focusLead:not([hidden])) h2 {
+    font-size: 12px;
+  }
+}

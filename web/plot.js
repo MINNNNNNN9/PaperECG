@@ -39,10 +39,20 @@ function polyline(ctx, point, color, width) {
   ctx.stroke();
 }
 function paperPlot() {
+  const full = !!overview();
+  $('scan').classList.toggle('sheet', full);
+  $('focusLead').textContent = t(full ? 'focusLead' : 'overview');
+  if (full) {
+    $('scan').style.setProperty('--aspect', String(pageImage.width / pageImage.height));
+    sheetPlot();
+    return;
+  }
   const { ctx, w, h } = surface('photo');
   const x = (i) => ((i - view.start + 0.5) * w) / view.size;
-  const y = (i) => ((i + 0.5) * h) / image.height;
-  ctx.drawImage(image, view.start, 0, view.size, image.height, 0, 0, w, h);
+  const offset = sheet ? sheet.leads[selected].viewTop : 0;
+  const height = sheet ? sheet.leads[selected].viewHeight : image.height;
+  const y = (i) => ((i + 0.5 - offset) * h) / height;
+  ctx.drawImage(image, view.start, offset, view.size, height, 0, 0, w, h);
   if ($('overlay').checked) {
     const split = (Number($('split').value) * w) / 100;
     ctx.save();
@@ -154,7 +164,7 @@ function clearHover() {
   all('.vline').forEach((v) => (v.hidden = true));
 }
 function hover(e) {
-  if (!plot || !view) return;
+  if (!plot || !view || (overview() && e.currentTarget.id === 'photo')) return;
   const chart = e.currentTarget.id === 'chart';
   const frac = chart
     ? (e.clientX - $('chart').getBoundingClientRect().left - plot.left) / (plot.right - plot.left)
@@ -171,6 +181,14 @@ function hover(e) {
   lines[1].style.left = sx + 'px';
   lines.forEach((line) => (line.hidden = false));
   const tip = $('tip');
+  lines[0].style.top = '';
+  lines[0].style.bottom = '';
+  if (overview()) {
+    const lead = sheet.leads[selected];
+    lines[0].style.left = (100 * (lead.x + i + 0.5)) / pageImage.width + '%';
+    lines[0].style.top = (100 * lead.top) / pageImage.height + '%';
+    lines[0].style.bottom = 100 * (1 - lead.bottom / pageImage.height) + '%';
+  }
   tip.textContent =
     samples[i * 2].toFixed(3) + ' s   ·   ' + (Number.isFinite(v) ? v.toFixed(3) + ' mV' : '—');
   tip.hidden = false;

@@ -42,11 +42,45 @@ const words = {
   guide: ['Guide', '指南'],
   title: ['ECG digitizer', '心電圖數位化'],
   subtitle: [
-    'Convert a printed ECG strip into a digital waveform.',
-    '將紙本心電圖轉換成可下載的數位波形。',
+    'Digitize 12-lead ECG sheets and rhythm strips in your browser.',
+    '將 12 導程心電圖或單條節律帶轉成可下載的數位波形。',
   ],
   open: ['Open image', '開啟圖片'],
   samples: ['Samples', '範例'],
+  sample3: ['12 leads · 3 × 4', '12 導程 · 3 × 4'],
+  sample4: ['12 leads · 6 × 2', '12 導程 · 6 × 2'],
+  sample5: ['12 leads · 12 × 1', '12 導程 · 12 × 1'],
+  layout: ['Lead layout', '導程排列'],
+  automatic: ['Auto-detect', '自動辨識'],
+  single: ['Single strip', '單條波形'],
+  focusLead: ['Isolate', '單列檢視'],
+  overview: ['Full sheet', '查看全圖'],
+  mapping: ['Check order', '核對順序'],
+  metrics: ['PTB-XL test results', 'PTB-XL 測試結果'],
+  standard: ['Standard order', '標準排列'],
+  orderHelp: [
+    'Names follow standard positions. PaperECG does not read printed text. Select a name to swap two labels. Each lead starts at its own local time zero.',
+    '名稱依照標準位置推定，系統不會辨讀印刷文字。選擇其他名稱可交換兩個標籤。每個導程的時間從各自的起點算起。',
+  ],
+  confirmNames: ['Apply labels', '套用名稱'],
+  exportLead: ['Download selected lead as CSV', '下載所選導程的 CSV'],
+  exportAll: ['Export 12 leads · CSV', '匯出 12 導程 CSV'],
+  check: ['Check the standard order against the printed labels.', '請核對預設順序與印刷標籤。'],
+  dense: [
+    'Closely spaced rows can mix signals. Check V2–V5 in Overlay.',
+    '密集排列可能混入鄰近波形，請用疊圖檢查 V2 至 V5。',
+  ],
+  rhythm: ['Extra rhythm row excluded.', '已略過底部節律帶。'],
+  forced: ['Manual grid. Crop tightly to the 12 leads first.', '手動分格，請先緊貼 12 導程範圍裁切。'],
+  failLayout: [
+    'Layout uncertain. Crop a single strip or a tight 12-lead grid, then choose its layout.',
+    '無法確認排列。請緊貼單條波形或 12 導程範圍裁切後，選擇排列方式。',
+  ],
+  low: ['Low coverage. Inspect these leads before exporting', '下列導程涵蓋率過低，請檢查後再匯出'],
+  step0: [
+    'Auto-detect supports standard 3 × 4, 6 × 2 and 12 × 1 sheets. Click a lead to inspect it. Use Check order to correct names. The 12-lead CSV uses local seconds within each strip and excludes a trailing rhythm row.',
+    '自動辨識支援標準 3 × 4、6 × 2、12 × 1 格式。點選導程查看波形，使用「核對順序」修正名稱。12 導程 CSV 各段時間獨立起算，排除底部額外節律帶。',
+  ],
   sample0: ['Lead II', '第二導程'],
   sample1: ['Baseline drift', '基線漂移'],
   sample2: ['Inverted trace', '反向波形'],
@@ -90,10 +124,10 @@ const words = {
   apply: ['Apply crop', '套用裁切'],
   rotate: ['Rotate clockwise', '順時針旋轉'],
   full: ['Full image', '全圖'],
-  editor: ['Crop a single lead', '裁切單一導程'],
+  editor: ['Crop ECG image', '裁切心電圖'],
   editHelp: [
-    'Drag around one horizontal strip. Exclude labels and calibration marks.',
-    '拖曳框選一條水平波形，避開文字和校正訊號。',
+    'Drag around one strip or all 12 lead cells. Exclude headers and calibration pulses.',
+    '拖曳框選單條波形或全部 12 導程，避開標頭和校正方波。',
   ],
   how: ['Using PaperECG', '使用方式'],
   note: [
@@ -102,8 +136,8 @@ const words = {
   ],
   drop: ['Drop an ECG image here', '將心電圖拖曳至這裡'],
   step1: [
-    'Open or drop a clear PNG, JPG or WebP (up to 20 MB). Use a flat, straight scan with dark ink on pale paper. Crop one horizontal lead without text or calibration pulses.',
-    '開啟或拖入 20 MB 內的 PNG、JPG 或 WebP。請使用平整、背景色淺、波形深色的掃描圖。裁出單一水平導程並去除文字及校正方波。',
+    'Open or drop a clear PNG, JPG or WebP (up to 20 MB). Use a flat, straight scan with dark ink on pale paper. Crop out headers and calibration pulses if necessary.',
+    '開啟或拖入 20 MB 內的 PNG、JPG 或 WebP。請使用平整、背景色淺、波形深色的掃描圖。必要時裁掉標頭與校正方波。',
   ],
   step2: [
     'Match speed and gain to the printout. Auto estimates the small red grid spacing. Check it against the image. If needed, use the ruler to click two adjacent heavy vertical lines 5 mm apart.',
@@ -158,7 +192,7 @@ function language() {
     el.setAttribute('aria-label', el.title);
   });
   $('steps').replaceChildren(
-    ...[1, 2, 3, 4, 5].map((n) => {
+    ...[1, 0, 2, 3, 4, 5].map((n) => {
       const item = document.createElement('li');
       item.textContent = t('step' + n);
       return item;

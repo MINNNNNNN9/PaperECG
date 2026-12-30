@@ -8,9 +8,9 @@ import sys
 from playwright.sync_api import sync_playwright, expect
 
 
-def export(page):
+def export(page, button="#save"):
     with page.expect_download() as event:
-        page.locator("#save").click()
+        page.locator(button).click()
     with Path(event.value.path()).open() as f:
         return list(DictReader(f))
 
@@ -44,11 +44,53 @@ def test(page, url):
     page.set_default_timeout(5000)
     locator = page.locator
     expect(locator("#save")).to_be_enabled()
-    expect(locator("#rate")).to_have_text("500 Hz")
-    expect(locator("#duration")).to_have_text("5.00 s")
     if url.endswith("offline.html"):
         assert not any(r != url for r in requests if r.startswith("http")), requests
     requests.clear()
+    names = "I II III aVR aVL aVF V1 V2 V3 V4 V5 V6".split()
+    for index, layout, count in [(3, "3 × 4", 500), (4, "6 × 2", 1000), (5, "12 × 1", 2000)]:
+        if index != 3:
+            locator("#samples").click()
+            locator(f"[data-sample='{index}']").click()
+        expect(locator("#detected")).to_have_text(layout)
+        expect(locator("#leadbuttons button")).to_have_count(12)
+        rows = export(page)
+        assert len(rows) == count*12
+        assert [r["lead"] for r in rows[::count]] == names
+        assert all(float(r["time_s"]) == 0 for r in rows[::count])
+        assert len(export(page, "#saveOne")) == count
+        locator("#leadbuttons button").nth(8).click()
+        expect(locator("#activeLead")).to_have_text("V3")
+        locator("#focusLead").click()
+        expect(locator("#focusLead")).to_have_text("Full sheet")
+        locator("#focusLead").click()
+        locator(".toggle").click()
+        expect(locator("#compare")).to_be_visible()
+        locator(".toggle").click()
+    locator("#mapping").click()
+    locator("#names select").first.select_option("III")
+    locator("#confirmNames").click()
+    swapped = export(page)
+    assert swapped[0]["lead"] == "III" and swapped[4000]["lead"] == "I"
+    locator("#layout").select_option("12")
+    expect(locator("#detected")).to_have_text("12 × 1")
+    expect(locator("#layoutInfo")).to_contain_text("Manual grid")
+    locator("#samples").click()
+    locator("[data-sample='3']").click()
+    with page.expect_download() as event:
+        locator("#samples").click()
+        locator("#samplePng").click()
+    with open(event.value.path(), "rb") as f:
+        locator("#file").set_input_files({"name":"roundtrip.png", "mimeType":"image/png","buffer":f.read()})
+    expect(locator("#filename")).to_have_text("roundtrip.png")
+    expect(locator("#detected")).to_have_text("3 × 4")
+    box = locator("#photo").bounding_box()
+    locator("#photo").click(position={"x":box["width"]*.38, "y":box["height"]*.5})
+    expect(locator("#activeLead")).to_have_text("aVL")
+    locator("#samples").click()
+    locator("[data-sample='0']").click()
+    expect(locator("#rate")).to_have_text("500 Hz")
+    expect(locator("#duration")).to_have_text("5.00 s")
     data = export(page)
     assert len(data) == 2500 and isclose(float(data[-1]["time_s"]),4.998,abs_tol=1e-6)
     vmax = max(float(r["voltage_mV"]) for r in data)

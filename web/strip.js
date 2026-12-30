@@ -92,7 +92,7 @@ async function loadFile(file) {
     ctx.drawImage(bitmap, 0, 0, el.width, el.height);
     bitmap.close();
     original(el, null, file.name, scale < 1);
-    if (el.width / el.height < 2.2) editCrop();
+    if (uncertain) editCrop();
   } catch {
     $('alert').hidden = false;
     $('alert').textContent = t('bad');
