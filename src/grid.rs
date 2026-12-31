@@ -1,9 +1,101 @@
-//! Red paper grid: tilt of the page and size of the 1 mm square.
+//! Paper grid: tilt of the page and size of the 1 mm square.
+//! Supports red, green, blue and grayscale grids while rejecting ambiguous or
+//! anisotropically scaled rulings.
 
-/// Redness of a pixel. ECG ink is roughly neutral, so it contributes little
-/// even in columns that contain a large R peak.
+#[derive(Clone, Copy)]
+enum Channel {
+    Red,
+    Green,
+    Blue,
+    Gray(u8),
+}
+
 fn red(p: &[u8; 4]) -> f32 {
     f32::from(p[0].saturating_sub(p[1].max(p[2])))
+}
+
+fn green(p: &[u8; 4]) -> f32 {
+    f32::from(p[1].saturating_sub(p[0].max(p[2])))
+}
+
+fn blue(p: &[u8; 4]) -> f32 {
+    f32::from(p[2].saturating_sub(p[0].max(p[1])))
+}
+
+fn percentile(hist: &[usize; 256], target: usize) -> usize {
+    let mut count = 0;
+    hist.iter()
+        .position(|&c| {
+            count += c;
+            count >= target
+        })
+        .unwrap_or(255)
+}
+
+fn excess(hist: &[usize; 256], base: usize) -> f32 {
+    hist.iter()
+        .enumerate()
+        .skip(base.saturating_add(12))
+        .map(|(v, &c)| (v - base) as f32 * c as f32)
+        .sum()
+}
+
+fn detect_channel(pixels: &[[u8; 4]]) -> Channel {
+    let (mut hr, mut hg, mut hb, mut hl) =
+        ([0usize; 256], [0usize; 256], [0usize; 256], [0usize; 256]);
+    for p in pixels {
+        hr[p[0].saturating_sub(p[1].max(p[2])) as usize] += 1;
+        hg[p[1].saturating_sub(p[0].max(p[2])) as usize] += 1;
+        hb[p[2].saturating_sub(p[0].max(p[1])) as usize] += 1;
+        let luma = ((u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2])) / 3) as usize;
+        hl[luma] += 1;
+    }
+    let half = pixels.len() / 2;
+    let r = excess(&hr, percentile(&hr, half));
+    let g = excess(&hg, percentile(&hg, half));
+    let b = excess(&hb, percentile(&hb, half));
+    let best = [(Channel::Red, r), (Channel::Green, g), (Channel::Blue, b)]
+        .into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap();
+    if best.1 > pixels.len() as f32 {
+        return best.0;
+    }
+    Channel::Gray(percentile(&hl, pixels.len() * 9 / 10) as u8)
+}
+
+impl Channel {
+    fn is_colored(self) -> bool {
+        !matches!(self, Channel::Gray(_))
+    }
+
+    fn tilt_ink(self, p: &[u8; 4]) -> f32 {
+        match self {
+            Channel::Red => red(p),
+            Channel::Green => green(p),
+            Channel::Blue => blue(p),
+            Channel::Gray(_) => f32::from(255 - p[0].max(p[1]).max(p[2])),
+        }
+    }
+
+    // For grayscale grids, ignore very dark pixels (black ECG ink) so steep
+    // QRS complexes do not distort the grid projection.
+    fn grid_ink(self, p: &[u8; 4]) -> f32 {
+        match self {
+            Channel::Red => red(p),
+            Channel::Green => green(p),
+            Channel::Blue => blue(p),
+            Channel::Gray(paper) => {
+                let luma = ((u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2])) / 3) as u8;
+                let drop = paper.saturating_sub(luma);
+                if drop > 140 {
+                    0.
+                } else {
+                    f32::from(drop)
+                }
+            }
+        }
+    }
 }
 
 const MAX_TILT: f32 = 5.;
@@ -15,14 +107,9 @@ const BAND: usize = 8;
 /// Black and white copies use all ink, where the gray rulings still dominate.
 pub(super) fn tilt(rgba: &[u8], w: usize, h: usize) -> Option<f32> {
     let pixels = rgba.as_chunks::<4>().0;
-    let colored = pixels.iter().map(red).sum::<f32>() > pixels.len() as f32;
-    let ink = |p: &[u8; 4]| {
-        if colored {
-            red(p)
-        } else {
-            f32::from(255 - p[0].max(p[1]).max(p[2]))
-        }
-    };
+    let channel = detect_channel(pixels);
+    let colored = channel.is_colored();
+    let ink = |p: &[u8; 4]| channel.tilt_ink(p);
     let steps = (MAX_TILT / 0.05) as i32;
     let coarse =
         Bands::new(pixels, w, h, 1000, ink).scores((-steps..=steps).map(|i| i as f32 * 0.05));
@@ -156,7 +243,8 @@ fn sharpness(bands: &[Vec<f32>], slope: f32, line: &mut Vec<f32>) -> f32 {
     *sections.select_nth_unstable_by(k, f32::total_cmp).1
 }
 
-/// Pixels per mm from vertical rulings, or None when the evidence is weak.
+/// Pixels per mm from vertical rulings, cross-checked against horizontal
+/// rulings when both axes have clear grid evidence.
 ///
 /// Evenly spaced lines alone cannot tell 1 mm from 5 mm. A result requires
 /// either faint lines at the fifths between them or a stronger fifth line.
@@ -170,17 +258,44 @@ pub(super) fn estimate(
     h: usize,
     sheet: Option<(usize, usize)>,
 ) -> Option<f32> {
-    let mut profile = vec![0.; w];
-    for (i, p) in rgba.as_chunks::<4>().0.iter().enumerate() {
-        profile[i % w] += red(p) / h as f32;
+    let pixels = rgba.as_chunks::<4>().0;
+    let channel = detect_channel(pixels);
+    let mut profile_x = vec![0.; w];
+    let mut profile_y = vec![0.; h];
+    let inv_h = 1. / h as f32;
+    let inv_w = 1. / w as f32;
+    for (y, row) in pixels.chunks_exact(w).enumerate() {
+        let mut row_sum = 0.;
+        for (x, p) in row.iter().enumerate() {
+            let v = channel.grid_ink(p);
+            profile_x[x] += v;
+            row_sum += v;
+        }
+        profile_y[y] = row_sum * inv_w;
     }
-    let mean = profile.iter().sum::<f32>() / w as f32;
+    for v in &mut profile_x {
+        *v *= inv_h;
+    }
+    let px = estimate_axis(&profile_x, sheet)?;
+    if let Some(py) = estimate_axis(&profile_y, None) {
+        if (py / px - 1.).abs() > 0.04 {
+            return None;
+        }
+    }
+    Some(px)
+}
+
+fn estimate_axis(profile: &[f32], sheet: Option<(usize, usize)>) -> Option<f32> {
+    let mean = profile.iter().sum::<f32>() / profile.len() as f32;
     let max = profile.iter().copied().fold(0., f32::max);
+    if max - mean < 1.5 {
+        return None;
+    }
     // The low level includes minor lines. The high one isolates heavy lines
     // when minor lines are too faint to be found everywhere.
     [mean + 1., mean + (max - mean) * 0.4]
         .into_iter()
-        .find_map(|level| pitch_at(&profile, mean, level, sheet))
+        .find_map(|level| pitch_at(profile, mean, level, sheet))
 }
 
 fn pitch_at(profile: &[f32], mean: f32, level: f32, sheet: Option<(usize, usize)>) -> Option<f32> {
