@@ -1,7 +1,7 @@
 //! Geometry-based segmentation of aligned standard 12-lead printouts.
 //! Names are assigned by conventional position. No OCR or diagnostic inference.
 use crate::stroke::{middle, pen_width, runs, Run};
-use crate::{brightness, extract, grid, level, valid_dimensions, Trace};
+use crate::{brightness, extract, grid, level, normalized_brightness, valid_dimensions, Trace};
 
 #[derive(Debug)]
 pub struct Lead {
@@ -29,11 +29,9 @@ pub struct Sheet {
 // 2=in current component, 3=kept. Only one component queue is live at a time.
 fn ink_mask(rgba: &[u8], w: usize, h: usize, sensitivity: u8) -> Vec<u8> {
     let limit = 80 + usize::from(sensitivity.min(100)) * 145 / 100;
-    let mut mask: Vec<u8> = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| u8::from(usize::from(p[0].max(p[1]).max(p[2])) < limit))
+    let mut mask: Vec<u8> = normalized_brightness(rgba, w, h)
+        .into_iter()
+        .map(|v| u8::from(usize::from(v) < limit))
         .collect();
     let mut queue = Vec::new();
     for seed in 0..mask.len() {
@@ -152,13 +150,19 @@ fn follow_rows(cols: &[Vec<Run>], centers: &[usize], step: f32) -> Vec<Vec<Optio
     let mut claims: Vec<Vec<u16>> = cols.iter().map(|c| vec![0; c.len()]).collect();
     let mut paths: Vec<Vec<Option<usize>>> = vec![vec![None; cols.len()]; centers.len()];
     for sweep in 0..4 {
-        for (path, &center) in paths.iter_mut().zip(centers) {
+        let order: Vec<usize> = if sweep % 2 == 0 {
+            (0..centers.len()).collect()
+        } else {
+            (0..centers.len()).rev().collect()
+        };
+        for row in order {
+            let path = &mut paths[row];
             for (x, run) in path.iter().enumerate() {
                 if let Some(j) = run {
                     claims[x][*j] -= 1;
                 }
             }
-            *path = follow_row(cols, &claims, center as f32, step, sweep > 0);
+            *path = follow_row(cols, &claims, centers[row] as f32, step, sweep > 0);
             for (x, run) in path.iter().enumerate() {
                 if let Some(j) = run {
                     claims[x][*j] += 1;
@@ -449,7 +453,7 @@ pub fn split_sheet(
     if right < left + w / 2 {
         return None;
     }
-    let (mut values, threshold) = brightness(rgba, sensitivity);
+    let (mut values, threshold) = brightness(rgba, w, h, sensitivity);
     for (v, &m) in values.iter_mut().zip(&mask) {
         if m == 0 {
             *v = 255;
