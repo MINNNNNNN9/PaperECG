@@ -234,6 +234,11 @@ def test(page, url):
     page.mouse.up()
     locator("#apply").click()
     assert 1240 <= len(export(page)) <= 1260
+    locator("#crop").click()
+    locator("#perspective").click()
+    expect(locator("#perspective")).to_have_attribute("aria-pressed", "true")
+    locator("#apply").click()
+    assert 1240 <= len(export(page)) <= 1260
     for kind in ["png", "jpeg", "webp", "blank"]:
         name = "fixture." + kind
         locator("#file").set_input_files({
