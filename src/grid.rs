@@ -35,7 +35,7 @@ fn percentile(hist: &[usize; 256], target: usize) -> usize {
 fn excess(hist: &[usize; 256], base: usize) -> f32 {
     hist.iter()
         .enumerate()
-        .skip(base.saturating_add(5))
+        .skip(base.saturating_add(12))
         .map(|(v, &c)| (v - base) as f32 * c as f32)
         .sum()
 }
@@ -58,7 +58,7 @@ fn detect_channel(pixels: &[[u8; 4]]) -> Channel {
         .into_iter()
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .unwrap();
-    if best.1 > pixels.len() as f32 * 0.5 {
+    if best.1 > pixels.len() as f32 {
         return best.0;
     }
     Channel::Gray(percentile(&hl, pixels.len() * 9 / 10) as u8)
