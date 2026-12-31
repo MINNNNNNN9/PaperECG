@@ -109,7 +109,11 @@ function analyzePage(sensitivity) {
   const layout = Number($('layout').value);
   const previous = sheet;
   sheet = layout === 1 ? null : readSheet(wasm, sensitivity, layout);
-  uncertain = !sheet && (layout > 1 || (layout === 0 && pageImage.width / pageImage.height < 2.2));
+  // Stacked traces are not a single strip. Do not export one of them as such.
+  uncertain =
+    !sheet &&
+    (layout > 1 ||
+      (layout === 0 && (pageImage.width / pageImage.height < 2.2 || wasm.count_rows(sensitivity) > 1)));
   if (!sheet) {
     if (previous) manualZero = null;
     image = pageImage;

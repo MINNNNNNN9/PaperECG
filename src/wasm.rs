@@ -33,6 +33,28 @@ pub extern "C" fn prepare(w: usize, h: usize) -> *mut u8 {
     })
 }
 
+/// Level the page in place. Returns the removed angle and the new size. Read
+/// the pixels back through `pixels` when the angle is not zero.
+#[no_mangle]
+pub extern "C" fn straighten() -> *const f32 {
+    DATA.with_borrow_mut(|b| {
+        let image = std::mem::take(&mut b.image);
+        let Some(page) = crate::straighten(image, b.w, b.h) else {
+            return std::ptr::null();
+        };
+        b.w = page.w;
+        b.h = page.h;
+        b.image = page.rgba;
+        b.output = vec![page.angle, page.w as f32, page.h as f32];
+        b.output.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn pixels() -> *const u8 {
+    DATA.with_borrow(|b| b.image.as_ptr())
+}
+
 #[no_mangle]
 pub extern "C" fn analyze(sensitivity: u8) -> *const f32 {
     DATA.with_borrow_mut(|b| {
@@ -47,6 +69,12 @@ pub extern "C" fn analyze(sensitivity: u8) -> *const f32 {
         b.output.extend_from_slice(&t.rows);
         b.output.as_ptr()
     })
+}
+
+/// Number of stacked traces, for pages whose arrangement was not recognized.
+#[no_mangle]
+pub extern "C" fn count_rows(sensitivity: u8) -> usize {
+    DATA.with_borrow(|b| crate::count_rows(&b.image, b.w, b.h, sensitivity))
 }
 
 // Header: layout row count, ignored rhythm count, pitch, total float count.

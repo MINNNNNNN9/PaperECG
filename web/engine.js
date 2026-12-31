@@ -2,6 +2,14 @@
 // grows its memory. Boxes use working image coordinates, rows use local y.
 const leadNames = ['I', 'II', 'III', 'aVR', 'aVL', 'aVF', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'];
 
+// Undo a small scanner tilt in place. The page grows to keep its corners.
+function straighten(engine) {
+  const ptr = engine.straighten();
+  if (!ptr) throw Error('Invalid page');
+  const [angle, w, h] = new Float32Array(engine.memory.buffer, ptr, 3);
+  return { angle, w, h };
+}
+
 function readSheet(engine, sensitivity, forced = 0) {
   const ptr = engine.analyze_sheet(sensitivity, forced);
   if (!ptr) return null;
@@ -23,4 +31,4 @@ function calibrated(engine, index, size, pitch, speed, gain, zero) {
   return ptr ? new Float32Array(engine.memory.buffer, ptr, size * 2).slice() : null;
 }
 
-if (typeof module !== 'undefined') module.exports = { leadNames, readSheet, calibrated };
+if (typeof module !== 'undefined') module.exports = { leadNames, readSheet, calibrated, straighten };

@@ -70,7 +70,8 @@ const words = {
     'Closely spaced rows can mix signals. Check V2–V5 in Overlay.',
     '密集排列可能混入鄰近波形，請用疊圖檢查 V2 至 V5。',
   ],
-  rhythm: ['Extra rhythm row excluded.', '已略過底部節律帶。'],
+  rhythm: ['Rhythm strips below the 12 leads excluded.', '已略過底部節律帶。'],
+  leveled: ['Page tilt corrected by', '頁面已自動轉正'],
   forced: ['Manual grid. Crop tightly to the 12 leads first.', '手動分格，請先緊貼 12 導程範圍裁切。'],
   failLayout: [
     'Layout uncertain. Crop a single strip or a tight 12-lead grid, then choose its layout.',
@@ -78,7 +79,7 @@ const words = {
   ],
   low: ['Low coverage. Inspect these leads before exporting', '下列導程涵蓋率過低，請檢查後再匯出'],
   step0: [
-    'Auto-detect supports standard 3 × 4, 6 × 2 and 12 × 1 sheets. Click a lead to inspect it. Use Check order to correct names. The 12-lead CSV uses local seconds within each strip and excludes a trailing rhythm row.',
+    'Auto-detect supports standard 3 × 4, 6 × 2 and 12 × 1 sheets. Click a lead to inspect it. Use Check order to correct names. The 12-lead CSV uses local seconds within each strip and excludes rhythm strips below the leads.',
     '自動辨識支援標準 3 × 4、6 × 2、12 × 1 格式。點選導程查看波形，使用「核對順序」修正名稱。12 導程 CSV 各段時間獨立起算，排除底部額外節律帶。',
   ],
   sample0: ['Lead II', '第二導程'],
@@ -136,12 +137,12 @@ const words = {
   ],
   drop: ['Drop an ECG image here', '將心電圖拖曳至這裡'],
   step1: [
-    'Open or drop a clear PNG, JPG or WebP (up to 20 MB). Use a flat, straight scan with dark ink on pale paper. Crop out headers and calibration pulses if necessary.',
-    '開啟或拖入 20 MB 內的 PNG、JPG 或 WebP。請使用平整、背景色淺、波形深色的掃描圖。必要時裁掉標頭與校正方波。',
+    'Open or drop a clear PNG, JPG or WebP (up to 20 MB). Use a flat scan with dark ink on pale paper. A tilt of up to about 5° is corrected from the printed grid. Crop out headers and calibration pulses if necessary.',
+    '開啟或拖入 20 MB 內的 PNG、JPG 或 WebP。請使用平整、背景色淺、波形深色的掃描圖。約 5° 以內的歪斜會依格線自動轉正。必要時裁掉標頭與校正方波。',
   ],
   step2: [
-    'Match speed and gain to the printout. Auto estimates the small red grid spacing. Check it against the image. If needed, use the ruler to click two adjacent heavy vertical lines 5 mm apart.',
-    '依照紙本設定紙速和增益。自動格距會估算紅色小格寬度，請核對數值。若有誤，使用尺規依序點選相距 5 mm 的兩條相鄰粗格線。',
+    'Match speed and gain to the printout. Auto measures the small red squares and stays blank if 1 mm and 5 mm lines cannot be told apart. Check it against the image. If needed, use the ruler to click two adjacent heavy vertical lines 5 mm apart.',
+    '依照紙本設定紙速和增益。自動格距會估算紅色小格寬度，無法分辨 1 mm 與 5 mm 格線時會留空。請核對數值。若有誤，使用尺規依序點選相距 5 mm 的兩條相鄰粗格線。',
   ],
   step3: [
     'Use Overlay to compare the trace with the ink. Change sensitivity for faint ink. The default zero is the median trace height. Set it manually on a flat segment if needed.',
