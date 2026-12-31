@@ -100,6 +100,19 @@ def test(page, url):
         locator(".toggle").click()
         expect(locator("#compare")).to_be_visible()
         locator(".toggle").click()
+    page.locator("body").click(position={"x": 2, "y": 2})
+    page.keyboard.press("ArrowRight")
+    expect(locator("#activeLead")).to_have_text("V4")
+    page.keyboard.press("ArrowLeft")
+    expect(locator("#activeLead")).to_have_text("V3")
+    page.keyboard.press("Space")
+    expect(locator("#compare")).to_be_visible()
+    page.keyboard.press("Space")
+    expect(locator("#compare")).to_be_hidden()
+    page.keyboard.press("+")
+    expect(locator("#zoom")).to_have_text("2×")
+    page.keyboard.press("-")
+    expect(locator("#zoom")).to_have_text("1×")
     locator("#mapping").click()
     locator("#names select").first.select_option("III")
     locator("#confirmNames").click()
@@ -220,6 +233,16 @@ def test(page, url):
         assert abs(float(rows[250]["voltage_mV"]) - .5) < .01
         assert abs(float(rows[550]["voltage_mV"]) + .25) < .01
         assert rows[510]["voltage_mV"] == ""
+        if kind == "png":
+            locator("[name=exportRate][value='500'] + span").click()
+            resampled = export(page)
+            assert len(resampled) == 1998 and isclose(float(resampled[1]["time_s"]), 0.002, abs_tol=1e-6)
+            assert resampled[1275]["voltage_mV"] == ""
+            assert abs(float(resampled[625]["voltage_mV"]) - .5) < .01
+            locator("[name=exportRate][value='250'] + span").click()
+            resampled250 = export(page)
+            assert len(resampled250) == 999 and isclose(float(resampled250[1]["time_s"]), 0.004, abs_tol=1e-6)
+            locator("[name=exportRate][value='0'] + span").click()
         locator("#pick").click()
         locator("#photo").click()
         expect(locator("#autoZero")).to_be_enabled()

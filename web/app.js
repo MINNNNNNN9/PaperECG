@@ -44,7 +44,12 @@ function setImage(el) {
   $('layout').value = '0';
   reset();
 }
+let sensitivityFrame = 0;
 function reset() {
+  if (sensitivityFrame) {
+    cancelAnimationFrame(sensitivityFrame);
+    sensitivityFrame = 0;
+  }
   isolated = false;
   sheet?.leads.forEach((l) => (l.zero = null));
   mode = null;
@@ -54,6 +59,7 @@ function reset() {
   $('sensitivity').value = 50;
   document.querySelector('[name=speed][value="25"]').checked = true;
   document.querySelector('[name=gain][value="10"]').checked = true;
+  document.querySelector('[name=exportRate][value="0"]').checked = true;
   $('position').value = 500;
   $('position').style.setProperty('--pct', '50%');
   zoom = 1;
@@ -177,7 +183,17 @@ $('pitch').oninput = () => {
   manualPitch = true;
   cancelMode();
 };
-$('sensitivity').oninput = analyze;
+$('sensitivity').oninput = () => {
+  const sensitivity = Number($('sensitivity').value);
+  $('value').textContent = sensitivity + '%';
+  $('sensitivity').style.setProperty('--pct', sensitivity + '%');
+  if (!sensitivityFrame) {
+    sensitivityFrame = requestAnimationFrame(() => {
+      sensitivityFrame = 0;
+      analyze();
+    });
+  }
+};
 all('input[type=radio]').forEach((el) => (el.onchange = update));
 $('reset').onclick = reset;
 $('save').onclick = () => {
@@ -207,6 +223,28 @@ document.addEventListener('keydown', (e) => {
     menu(false);
     if (document.querySelector('.large')) $('expand').click();
     if (mode) cancelMode();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if (sheet && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault();
+    selectLead((selected + (e.key === 'ArrowRight' ? 1 : 11)) % 12);
+  } else if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'A') {
+    e.preventDefault();
+    $('overlay').checked = !$('overlay').checked;
+    $('compare').hidden = !$('overlay').checked;
+    render();
+  } else if ((e.key === '+' || e.key === '=') && !$('plus').disabled) {
+    e.preventDefault();
+    zoomTo(zoom * 2);
+  } else if ((e.key === '-' || e.key === '_') && !$('minus').disabled) {
+    e.preventDefault();
+    zoomTo(zoom / 2);
+  } else if (e.key === '0' && zoom !== 1) {
+    e.preventDefault();
+    zoomTo(1);
   }
 });
 $('lang').onclick = () => {
