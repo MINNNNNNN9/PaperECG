@@ -1,8 +1,12 @@
 //! Deterministic digitization of an isolated, horizontal rhythm strip.
 //! Pixel coordinates refer to the image supplied to `extract`.
 mod grid;
+mod level;
 mod sheet;
-pub use sheet::{split_sheet, Lead, Sheet};
+mod stroke;
+pub use level::{straighten, Page};
+pub use sheet::{count_rows, split_sheet, Lead, Sheet};
+use stroke::Run;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -51,87 +55,75 @@ pub fn valid_dimensions(w: usize, h: usize) -> bool {
     (32..=MAX_SIDE).contains(&w) && (12..=MAX_SIDE).contains(&h) && w * h <= MAX_PIXELS
 }
 
-// Cost is measured in pixel units. Links use the distance between runs, not
-// just their centers: a steep QRS may span many pixels within a single column.
-#[derive(Clone, Copy)]
-struct Run {
-    top: usize,
-    end: usize,
-    center: f32,
-    penalty: f32,
-    prev: usize,
+// Cheapest left-to-right path. Cost is measured in pixels. Links use the blank
+// distance between runs, not just their centers: a steep QRS may span many
+// pixels within a single column.
+fn follow(cols: &[Vec<Run>]) -> Vec<Run> {
+    let mut back: Vec<Vec<usize>> = vec![];
+    let mut cost: Vec<f32> = cols[0].iter().map(|r| r.faint).collect();
+    for pair in cols.windows(2) {
+        let (links, costs): (Vec<_>, Vec<_>) = pair[1]
+            .iter()
+            .map(|r| {
+                let (from, best) = pair[0]
+                    .iter()
+                    .zip(&cost)
+                    .map(|(q, c)| c + r.gap(q).min(32.) * 2. + (q.center - r.center).abs() * 0.04)
+                    .enumerate()
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap();
+                (from, best + r.faint)
+            })
+            .unzip();
+        back.push(links);
+        cost = costs;
+    }
+    let mut j = (0..cost.len())
+        .min_by(|&a, &b| cost[a].total_cmp(&cost[b]))
+        .unwrap();
+    let mut path = vec![cols[cols.len() - 1][j]];
+    for (links, col) in back.iter().zip(cols).rev() {
+        j = links[j];
+        path.push(col[j]);
+    }
+    path.reverse();
+    path
 }
 
-fn column(pixels: &[u8], w: usize, h: usize, x: usize, threshold: u8) -> Vec<Run> {
-    let mut runs = Vec::new();
-    let mut y = 0;
-    while y < h {
-        if pixels[y * w + x] >= threshold {
-            y += 1;
-            continue;
-        }
-        let top = y;
-        let mut mass = 0.;
-        let mut moment = 0.;
-        while y < h && pixels[y * w + x] < threshold {
-            let ink = (threshold - pixels[y * w + x]) as f32;
-            moment += ink * y as f32;
-            mass += ink;
-            y += 1;
-        }
-        if y - top > h * 9 / 10 {
-            continue;
-        }
-        let penalty = 1.5 * (1. - mass / ((y - top) as f32 * threshold as f32));
-        runs.push(Run {
-            top,
-            end: y,
-            center: moment / mass,
-            penalty,
-            prev: 0,
-        });
-    }
-    // Bound dynamic programming on densely patterned or invalid crops.
-    if runs.len() > 12 {
-        runs.sort_unstable_by(|a, b| a.penalty.total_cmp(&b.penalty));
-        runs.truncate(12);
-    }
-    runs
-}
-
-fn follow(cols: &mut [Vec<Run>], rows: &mut [f32]) {
-    if cols.is_empty() {
-        return;
-    }
-    for i in 1..cols.len() {
-        let (past, now) = cols.split_at_mut(i);
-        for r in &mut now[0] {
-            let mut best = f32::INFINITY;
-            for (j, q) in past[i - 1].iter().enumerate() {
-                let dist = r.top.saturating_sub(q.end) + q.top.saturating_sub(r.end);
-                let score =
-                    q.penalty + (dist as f32).min(32.) * 2. + (q.center - r.center).abs() * 0.04;
-                if score < best {
-                    best = score;
-                    r.prev = j;
-                }
-            }
-            r.penalty += best;
-        }
-    }
-    let mut j = cols
-        .last()
-        .unwrap()
+// Brightest channel, which suppresses red (or blue) paper rulings, and the
+// level below which it counts as ink.
+fn brightness(rgba: &[u8], sensitivity: u8) -> (Vec<u8>, u8) {
+    let mut hist = [0usize; 256];
+    let values: Vec<u8> = rgba
+        .as_chunks::<4>()
+        .0
         .iter()
-        .enumerate()
-        .min_by(|a, b| a.1.penalty.total_cmp(&b.1.penalty))
-        .unwrap()
-        .0;
-    for (x, col) in cols.iter().enumerate().rev() {
-        let r = col[j];
-        rows[x] = r.center;
-        j = r.prev;
-    }
+        .map(|p| {
+            let v = p[0].max(p[1]).max(p[2]);
+            hist[v as usize] += 1;
+            v
+        })
+        .collect();
+    let mut count = 0;
+    let paper = hist
+        .iter()
+        .position(|&n| {
+            count += n;
+            count >= values.len() * 9 / 10
+        })
+        .unwrap_or(255);
+    let drop = 165 - 135 * sensitivity.min(100) as usize / 100;
+    (values, paper.saturating_sub(drop) as u8)
+}
+
+/// Median of the observed rows and the share of columns that have one.
+fn level(rows: &[f32]) -> Option<(f32, f32)> {
+    let mut seen: Vec<_> = rows.iter().copied().filter(|v| v.is_finite()).collect();
+    let n = seen.len();
+    (n > 0).then(|| {
+        let median = *seen.select_nth_unstable_by(n / 2, f32::total_cmp).1;
+        (median, n as f32 / rows.len() as f32)
+    })
 }
 
 /// Extract a dark trace on light paper from opaque RGBA8 pixels.
@@ -140,49 +132,31 @@ pub fn extract(rgba: &[u8], w: usize, h: usize, sensitivity: u8) -> Option<Trace
     if !valid_dimensions(w, h) || rgba.len() != w * h * 4 {
         return None;
     }
-    let pitch = grid::estimate(rgba, w, h);
-    let mut values = Vec::with_capacity(w * h);
-    let mut hist = [0usize; 256];
-    for p in rgba.as_chunks::<4>().0 {
-        // Brightest channel suppresses red (or blue) paper rulings.
-        let v = p[0].max(p[1]).max(p[2]);
-        hist[v as usize] += 1;
-        values.push(v);
-    }
-    let mut count = 0;
-    let paper = hist
-        .iter()
-        .position(|&n| {
-            count += n;
-            count >= w * h * 9 / 10
-        })
-        .unwrap_or(255);
-    let threshold = paper.saturating_sub(165 - 135 * sensitivity.min(100) as usize / 100) as u8;
-    let mut cols: Vec<_> = (0..w)
-        .map(|x| column(&values, w, h, x, threshold))
+    let (values, threshold) = brightness(rgba, sensitivity);
+    let cols: Vec<_> = (0..w)
+        .map(|x| stroke::runs(&values, w, h, x, threshold, 12))
         .collect();
     let mut rows = vec![f32::NAN; w];
     // Track disjoint spans separately so missing data remain explicit.
+    let mut paths = vec![];
     let mut start = 0;
     for x in 0..=w {
         if x == w || cols[x].is_empty() {
             if x - start >= 3 {
-                follow(&mut cols[start..x], &mut rows[start..x]);
+                paths.push((start, follow(&cols[start..x])));
             }
             start = x + 1;
         }
     }
-    let mut sorted: Vec<_> = rows.iter().copied().filter(|v| v.is_finite()).collect();
-    let n = sorted.len();
-    let baseline = if n > 0 {
-        *sorted.select_nth_unstable_by(n / 2, f32::total_cmp).1
-    } else {
-        h as f32 / 2.
-    };
+    let pen = stroke::pen_width(paths.iter().flat_map(|p| &p.1));
+    for (start, path) in &paths {
+        stroke::middle(path, pen, &mut rows[*start..start + path.len()]);
+    }
+    let (baseline, coverage) = level(&rows).unwrap_or((h as f32 / 2., 0.));
     Some(Trace {
         rows,
         baseline,
-        pitch,
-        coverage: n as f32 / w as f32,
+        pitch: grid::estimate(rgba, w, h, None),
+        coverage,
     })
 }

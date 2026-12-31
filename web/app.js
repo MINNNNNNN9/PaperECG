@@ -5,6 +5,7 @@ let mode = null,
   manualPitch = false,
   manualZero = null;
 let median, baseline, coverage, rate;
+let tilt = 0;
 function chooseSample(index) {
   if (!wasm) return;
   original(index >= 3 ? sampleSheet([3, 6, 12][index - 3]) : sample(index), index, '', false);
@@ -30,6 +31,14 @@ function setImage(el) {
   const addr = wasm.prepare(w, h);
   if (!addr) throw Error('Invalid size');
   new Uint8Array(wasm.memory.buffer, addr, w * h * 4).set(ctx.getImageData(0, 0, w, h).data);
+  // Show the leveled page, so that the overlay and the cursor match the trace.
+  const page = straighten(wasm);
+  tilt = page.angle;
+  if (tilt) {
+    pageImage = image = canvas(page.w, page.h);
+    const pixels = new Uint8ClampedArray(wasm.memory.buffer, wasm.pixels(), page.w * page.h * 4);
+    image.getContext('2d').putImageData(new ImageData(pixels.slice(), page.w, page.h), 0, 0);
+  }
   sheet = null;
   selected = 1;
   $('layout').value = '0';
@@ -68,7 +77,7 @@ function update() {
   if (!rows) return;
   const name = sampleId === null ? filename : t('sample' + sampleId) + ' · ' + t('synthetic');
   $('filename').textContent = name;
-  $('filename').title = name + ' (' + image.width + ' × ' + image.height + ')';
+  $('filename').title = name + ' (' + pageImage.width + ' × ' + pageImage.height + ')';
   all('[data-sample]').forEach((btn) =>
     btn.setAttribute('aria-pressed', String(sampleId === Number(btn.dataset.sample))),
   );
@@ -93,6 +102,7 @@ function update() {
   const warnings = [];
   sheetControls(issue, warnings);
   if (!issue && coverage < 0.995) warnings.push(t('warn'));
+  if (tilt) warnings.push(t('leveled') + ' ' + Math.abs(tilt).toFixed(2) + '°');
   if (reduced) warnings.push(t('resized') + ' · ' + source.width + ' × ' + source.height + ' px');
   $('alert').hidden = warnings.length === 0;
   $('alert').textContent = warnings.join(' ');

@@ -1,6 +1,7 @@
 //! Geometry-based segmentation of aligned standard 12-lead printouts.
 //! Names are assigned by conventional position. No OCR or diagnostic inference.
-use crate::{extract, grid, valid_dimensions, Trace};
+use crate::stroke::{middle, pen_width, runs, Run};
+use crate::{brightness, extract, grid, level, valid_dimensions, Trace};
 
 #[derive(Debug)]
 pub struct Lead {
@@ -133,6 +134,263 @@ fn median(values: &mut [usize]) -> usize {
     *values.select_nth_unstable(mid).1
 }
 
+// Ink of one row in one column. Crossing lines merge into a shared run.
+#[derive(Clone, Copy)]
+struct Ink {
+    run: Run,
+    shared: bool,
+}
+
+// Follow every printed row across the page at once.
+//
+// Tall deflections in dense layouts reach into the neighboring rows. Outside
+// its own row, a path prefers ink that no other row has claimed. This lets a
+// peak pass through a neighbor's line and return to its own.
+fn follow_rows(cols: &[Vec<Run>], centers: &[usize], step: f32) -> Vec<Vec<Option<Ink>>> {
+    let mut claims: Vec<Vec<u16>> = cols.iter().map(|c| vec![0; c.len()]).collect();
+    let mut paths: Vec<Vec<Option<usize>>> = vec![vec![None; cols.len()]; centers.len()];
+    for sweep in 0..4 {
+        for (path, &center) in paths.iter_mut().zip(centers) {
+            for (x, run) in path.iter().enumerate() {
+                if let Some(j) = run {
+                    claims[x][*j] -= 1;
+                }
+            }
+            *path = follow_row(cols, &claims, center as f32, step, sweep > 0);
+            for (x, run) in path.iter().enumerate() {
+                if let Some(j) = run {
+                    claims[x][*j] += 1;
+                }
+            }
+        }
+    }
+    paths
+        .iter()
+        .map(|path| {
+            path.iter()
+                .enumerate()
+                .map(|(x, run)| {
+                    run.map(|j| Ink {
+                        run: cols[x][j],
+                        shared: claims[x][j] > 1,
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+// Cheapest path for one row. The last state of each column means no ink.
+fn follow_row(
+    cols: &[Vec<Run>],
+    claims: &[Vec<u16>],
+    center: f32,
+    step: f32,
+    shared: bool,
+) -> Vec<Option<usize>> {
+    // Per column. Faint ink costs up to 1.5, so even a pale line beats a gap.
+    // A neighboring line one row away does not.
+    const MISSING: f32 = 2.;
+    const DISTANCE: f32 = 3.;
+    const CLAIMED: f32 = 2.;
+    // Once for each start or end of a gap.
+    const LIFT: f32 = 24.;
+    let own = |x: usize, j: usize| {
+        let r = &cols[x][j];
+        let away = (r.top as f32 - center).max(center - r.end as f32).max(0.) / step;
+        if away > 2.5 {
+            return f32::INFINITY;
+        }
+        // A line belongs to the row it runs along, whoever claimed it first.
+        let taken = shared && claims[x][j] > 0 && away > 0.5;
+        r.faint + away * DISTANCE + if taken { CLAIMED } else { 0. }
+    };
+    let mut cost: Vec<f32> = (0..cols[0].len()).map(|j| own(0, j)).collect();
+    cost.push(MISSING);
+    let mut back: Vec<Vec<usize>> = vec![];
+    for x in 1..cols.len() {
+        let past = &cols[x - 1];
+        let blank = cost[past.len()];
+        let mut next = vec![];
+        let mut links = vec![];
+        for (j, r) in cols[x].iter().enumerate() {
+            let mut best = (past.len(), blank + LIFT);
+            let here = own(x, j);
+            if here.is_infinite() {
+                links.push(best.0);
+                next.push(here);
+                continue;
+            }
+            for (i, q) in past.iter().enumerate() {
+                let link = r.gap(q).min(32.) * 2. + (q.center - r.center).abs() * 0.04;
+                if cost[i] + link < best.1 {
+                    best = (i, cost[i] + link);
+                }
+            }
+            links.push(best.0);
+            next.push(best.1 + here);
+        }
+        let mut best = (past.len(), blank);
+        for (i, c) in cost.iter().enumerate().take(past.len()) {
+            if c + LIFT < best.1 {
+                best = (i, c + LIFT);
+            }
+        }
+        links.push(best.0);
+        next.push(best.1 + MISSING);
+        back.push(links);
+        cost = next;
+    }
+    let mut j = (0..cost.len())
+        .min_by(|&a, &b| cost[a].total_cmp(&cost[b]))
+        .unwrap();
+    let mut path = vec![None; cols.len()];
+    for x in (0..cols.len()).rev() {
+        path[x] = (j < cols[x].len()).then_some(j);
+        if x > 0 {
+            j = back[x - 1][j];
+        }
+    }
+    path
+}
+
+// Pen position per column for each followed row.
+fn trace_rows(paths: &[Vec<Option<Ink>>]) -> Vec<Vec<f32>> {
+    let own = paths.iter().flatten().flatten().filter(|ink| !ink.shared);
+    let pen = pen_width(own.map(|ink| &ink.run));
+    paths
+        .iter()
+        .map(|path| {
+            let mut rows = vec![f32::NAN; path.len()];
+            let mut start = 0;
+            for part in path.split(Option::is_none) {
+                let mut part: Vec<Ink> = part.iter().flatten().copied().collect();
+                if part.len() >= 3 {
+                    separate(&mut part, pen);
+                    let part: Vec<_> = part.iter().map(|ink| ink.run).collect();
+                    middle(&part, pen, &mut rows[start..start + part.len()]);
+                }
+                start += part.len() + 1;
+            }
+            rows
+        })
+        .collect()
+}
+
+// A shared run covers more than this row's line. Continue the line from the
+// nearest columns where it stands alone, but stay on the ink.
+fn separate(part: &mut [Ink], pen: f32) {
+    let mut x = 0;
+    while x < part.len() {
+        if !part[x].shared {
+            x += 1;
+            continue;
+        }
+        let start = x;
+        while x < part.len() && part[x].shared {
+            x += 1;
+        }
+        let before = start.checked_sub(1).map(|i| part[i].run.center);
+        let after = part.get(x).map(|ink| ink.run.center);
+        let (Some(a), Some(b)) = (before.or(after), after.or(before)) else {
+            return;
+        };
+        for (k, ink) in part[start..x].iter_mut().enumerate() {
+            let t = (k + 1) as f32 / (x - start + 1) as f32;
+            let run = &mut ink.run;
+            let half = (pen - 1.) / 2.;
+            let (low, high) = (run.top as f32 + half, run.end as f32 - 1. - half);
+            if low < high {
+                run.center = (a * (1. - t) + b * t).clamp(low, high);
+                run.top = (run.center - half).round() as usize;
+                run.end = run.top + pen as usize;
+            }
+        }
+    }
+}
+
+// Share of the signal that violates `sum(factor * row) = 0` around each median.
+fn imbalance(rows: &[Vec<f32>], terms: [(usize, f32); 3], from: usize, to: usize) -> f32 {
+    let term = |i: usize| {
+        let (r, factor) = terms[i];
+        let part = &rows[r][from..to];
+        let zero = level(part).map_or(0., |l| l.0);
+        part.iter().map(move |y| (y - zero) * factor)
+    };
+    let (mut rest, mut total, mut seen) = (0., 0., 0);
+    for ((a, b), c) in term(0).zip(term(1)).zip(term(2)) {
+        let v = [a, b, c];
+        if v.iter().all(|v| v.is_finite()) {
+            rest += (a + b + c).powi(2);
+            total += v.iter().map(|v| v * v).sum::<f32>();
+            seen += 1;
+        }
+    }
+    // Too little evidence never counts as a match.
+    if seen * 2 < to - from || total <= 0. {
+        return f32::INFINITY;
+    }
+    rest / total
+}
+
+// Number of primary rows, from the fixed relations between simultaneous limb
+// leads: I - II + III = 0, aVR + aVL + aVF = 0, I + II + 2 aVR = 0 and
+// II + III - 2 aVF = 0.
+//
+// This separates 6 x 2 from 3 x 4 above three rhythm strips. It also catches a
+// page whose top row was cropped or missed, where all names would be wrong.
+fn primary_rows(rows: &[Vec<f32>]) -> Option<usize> {
+    let w = rows[0].len();
+    let inset = w / 50;
+    let fits = |from: usize, to: usize, relations: &[[(usize, f32); 3]]| {
+        relations
+            .iter()
+            .map(|&terms| imbalance(rows, terms, from + inset, to - inset))
+            .fold(0., f32::max)
+    };
+    const EINTHOVEN: [(usize, f32); 3] = [(0, 1.), (1, -1.), (2, 1.)];
+    const fn augmented(r: usize) -> [(usize, f32); 3] {
+        [(r, 1.), (r + 1, 1.), (r + 2, 1.)]
+    }
+    let three = || fits(0, w / 4, &[EINTHOVEN]).max(fits(w / 4, w / 2, &[augmented(0)]));
+    let stacked = |width: usize| {
+        let right = [(0, 1.), (1, 1.), (3, 2.)];
+        fits(0, width, &[EINTHOVEN, augmented(3), right])
+    };
+    // Without lead I, the others move up by one row.
+    let beheaded = |width: usize| {
+        let left = [(0, 1.), (1, -2.), (3, -2.)];
+        let foot = [(0, 1.), (1, 1.), (4, -2.)];
+        fits(0, width, &[augmented(2), left, foot])
+    };
+    // How well the arrangement fits, and how well the next best one does.
+    let (n, fit, other) = match rows.len() {
+        3 | 4 => (3, three(), f32::INFINITY),
+        5 => (3, three(), beheaded(w / 2) * 0.8),
+        6 => {
+            let (three, six) = (three(), stacked(w / 2));
+            if three < six {
+                (3, three, (six * 0.5).min(beheaded(w / 2) * 0.8))
+            } else {
+                (6, six, (three * 0.5).min(beheaded(w / 2) * 0.8))
+            }
+        }
+        7 => (6, stacked(w / 2), beheaded(w / 2) * 0.8),
+        12 | 13 => (12, stacked(w), beheaded(w) * 0.8),
+        _ => return None,
+    };
+    (fit < 0.35 && fit < other).then_some(n)
+}
+
+/// Number of traces that span the page, one above the other. More than one is
+/// not a single strip, even when the arrangement of the leads is unknown.
+pub fn count_rows(rgba: &[u8], w: usize, h: usize, sensitivity: u8) -> usize {
+    if !valid_dimensions(w, h) || rgba.len() != w * h * 4 {
+        return 0;
+    }
+    centers(&ink_mask(rgba, w, h, sensitivity), w, h).len()
+}
+
 /// Detect aligned rows and split equal-duration columns. If `forced` is
 /// 3, 6 or 12, treat the whole crop as a tightly framed grid of that height.
 pub fn split_sheet(
@@ -145,144 +403,141 @@ pub fn split_sheet(
     if !valid_dimensions(w, h) || w < 160 || h < 60 || rgba.len() != w * h * 4 {
         return None;
     }
-    let mut mask = ink_mask(rgba, w, h, sensitivity);
+    if forced != 0 {
+        return split_evenly(rgba, w, h, sensitivity, forced);
+    }
+    let mask = ink_mask(rgba, w, h, sensitivity);
+    let centers = centers(&mask, w, h);
+    if !matches!(centers.len(), 3..=7 | 12 | 13) {
+        return None;
+    }
+    let mut gaps: Vec<_> = centers.windows(2).map(|p| p[1] - p[0]).collect();
+    let step = median(&mut gaps);
+    if step < 12
+        || gaps
+            .iter()
+            .any(|&g| g * 10 < step * 6 || g * 10 > step * 15)
+    {
+        return None;
+    }
     let mut bands = vec![];
-    let (n, rhythm, left, right) = if forced == 0 {
-        let centers = centers(&mask, w, h);
-        let n = match centers.len() {
-            3 | 4 => 3,
-            6 | 7 => 6,
-            12 | 13 => 12,
-            _ => return None,
+    let mut starts = vec![];
+    let mut ends = vec![];
+    for (r, &y) in centers.iter().enumerate() {
+        let top = if r == 0 {
+            y.saturating_sub(step / 2)
+        } else {
+            (centers[r - 1] + y) / 2
         };
-        let mut gaps: Vec<_> = centers.windows(2).map(|p| p[1] - p[0]).collect();
-        let step = median(&mut gaps);
-        if step < 12
-            || gaps
-                .iter()
-                .any(|&g| g * 10 < step * 6 || g * 10 > step * 15)
-        {
+        let end = if r + 1 < centers.len() {
+            (y + centers[r + 1]) / 2
+        } else {
+            (y + step / 2).min(h)
+        };
+        if end < top + 12 {
             return None;
         }
-        let mut starts = vec![];
-        let mut ends = vec![];
-        for (r, &y) in centers.iter().take(n).enumerate() {
-            let top = if r == 0 {
-                y.saturating_sub(step / 2)
-            } else {
-                (centers[r - 1] + y) / 2
-            };
-            let end = if r + 1 < centers.len() {
-                (y + centers[r + 1]) / 2
-            } else {
-                (y + step / 2).min(h)
-            };
-            if end < top + 12 {
-                return None;
-            }
-            bands.push((top, end));
-            let occupied = |x: usize| (top..end).any(|row| mask[row * w + x] != 0);
-            starts.push((0..w).find(|&x| occupied(x))?);
-            ends.push((0..w).rfind(|&x| occupied(x))? + 1);
-        }
-        let left = median(&mut starts);
-        let right = median(&mut ends);
-        if right < left + w / 2 {
-            return None;
-        }
-        (n, centers.len() - n, left, right)
-    } else {
-        if !matches!(forced, 3 | 6 | 12) || h < 12 * forced {
-            return None;
-        }
-        bands.extend((0..forced).map(|r| (r * h / forced, (r + 1) * h / forced)));
-        (forced, 0, 0, w)
-    };
-    let nominal = bands.clone();
-    // Extend a band past its midpoint for tall deflections where all rows
-    // have distinct strokes. At crossings, keep the original band boundaries.
-    if forced == 0 {
-        let step = bands[0].1 - bands[0].0;
-        let top = bands[0].0.saturating_sub(step / 2);
-        let end = (bands[n - 1].1 + step / 2 + rhythm * step).min(h);
-        let mut spans = Vec::new();
-        for x in left..right {
-            spans.clear();
-            let mut y = top;
-            while y < end {
-                if mask[y * w + x] == 0 {
-                    y += 1;
-                    continue;
-                }
-                let begin = y;
-                while y < end && mask[y * w + x] != 0 {
-                    y += 1;
-                }
-                spans.push((begin, y));
-            }
-            let distinct = spans.len() == n + rhythm
-                && spans
-                    .iter()
-                    .zip(&bands)
-                    .all(|(&(a, b), &(u, v))| (a + b).abs_diff(u + v) < 2 * step);
-            for (i, &(a, b)) in spans.iter().enumerate() {
-                for yy in a..b {
-                    let label = if distinct {
-                        Some(i)
-                    } else {
-                        bands.iter().position(|&(u, v)| yy >= u && yy < v)
-                    };
-                    mask[yy * w + x] = label.map_or(0, |index| index as u8 + 1);
-                }
-            }
-        }
-        for (y, bottom) in &mut bands {
-            *y = y.saturating_sub(step / 2).max(top);
-            *bottom = (*bottom + step / 2).min(end);
+        bands.push((top, end));
+        let occupied = |x: usize| (top..end).any(|row| mask[row * w + x] != 0);
+        starts.push((0..w).find(|&x| occupied(x))?);
+        ends.push((0..w).rfind(|&x| occupied(x))? + 1);
+    }
+    let left = median(&mut starts);
+    let right = median(&mut ends);
+    if right < left + w / 2 {
+        return None;
+    }
+    let (mut values, threshold) = brightness(rgba, sensitivity);
+    for (v, &m) in values.iter_mut().zip(&mask) {
+        if m == 0 {
+            *v = 255;
         }
     }
-    let cols = 12 / n;
+    let cols: Vec<_> = (left..right)
+        .map(|x| runs(&values, w, h, x, threshold, 3 * centers.len()))
+        .collect();
+    let rows = trace_rows(&follow_rows(&cols, &centers, step as f32));
+    let n = primary_rows(&rows)?;
+    let count = 12 / n;
     let mut leads = Vec::with_capacity(12);
-    for c in 0..cols {
-        let x = left + ((right - left) * c + cols / 2) / cols;
-        let end = left + ((right - left) * (c + 1) + cols / 2) / cols;
-        if end < x + 32 {
+    for c in 0..count {
+        let from = ((right - left) * c + count / 2) / count;
+        let to = ((right - left) * (c + 1) + count / 2) / count;
+        if to < from + 32 {
             return None;
         }
-        for (r, &(y, bottom)) in bands.iter().enumerate() {
+        for (row, &band) in rows.iter().zip(&bands).take(n) {
+            let part = &row[from..to];
+            // Keep half a row of context and all of the trace.
+            let seen = part.iter().filter(|v| v.is_finite());
+            let (top, end) = seen.fold((h as f32, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+            let y = (band.0.saturating_sub(step / 2)).min((top as usize).saturating_sub(3));
+            let bottom = (band.1 + step / 2).max(end as usize + 4).min(h);
+            let trace: Vec<f32> = part.iter().map(|v| v - y as f32).collect();
+            let (baseline, coverage) = level(&trace).unwrap_or(((bottom - y) as f32 / 2., 0.));
+            leads.push(Lead {
+                x: left + from,
+                y,
+                height: bottom - y,
+                band,
+                trace: Trace {
+                    rows: trace,
+                    baseline,
+                    pitch: None,
+                    coverage,
+                },
+            });
+        }
+    }
+    if leads.iter().filter(|l| l.trace.coverage >= 0.50).count() < 10 {
+        return None;
+    }
+    Some(Sheet {
+        row_count: n,
+        rhythm_rows: rows.len() - n,
+        pitch: grid::estimate(rgba, w, h, Some((right - left, step))),
+        leads,
+    })
+}
+
+// The user framed the 12 cells and named the layout. Cut without detection.
+fn split_evenly(rgba: &[u8], w: usize, h: usize, sensitivity: u8, n: usize) -> Option<Sheet> {
+    if !matches!(n, 3 | 6 | 12) || h < 12 * n {
+        return None;
+    }
+    let mask = ink_mask(rgba, w, h, sensitivity);
+    let count = 12 / n;
+    let mut leads = Vec::with_capacity(12);
+    for c in 0..count {
+        let (x, end) = (
+            (w * c + count / 2) / count,
+            (w * (c + 1) + count / 2) / count,
+        );
+        for r in 0..n {
+            let (y, bottom) = (r * h / n, (r + 1) * h / n);
             let mut crop = Vec::with_capacity((end - x) * (bottom - y) * 4);
             for row in y..bottom {
                 for i in row * w + x..row * w + end {
-                    if mask[i] != 0 && (forced != 0 || mask[i] as usize == r + 1) {
+                    if mask[i] != 0 {
                         crop.extend_from_slice(&rgba[i * 4..i * 4 + 4]);
                     } else {
                         crop.extend_from_slice(&[255; 4]);
                     }
                 }
             }
-            let trace = extract(&crop, end - x, bottom - y, sensitivity)?;
             leads.push(Lead {
                 x,
                 y,
                 height: bottom - y,
-                band: nominal[r],
-                trace,
+                band: (y, bottom),
+                trace: extract(&crop, end - x, bottom - y, sensitivity)?,
             });
         }
     }
-    if forced == 0
-        && leads
-            .iter()
-            .filter(|lead| lead.trace.coverage >= 0.50)
-            .count()
-            < 10
-    {
-        return None;
-    }
     Some(Sheet {
         row_count: n,
-        rhythm_rows: rhythm,
-        pitch: grid::estimate(rgba, w, h),
+        rhythm_rows: 0,
+        pitch: grid::estimate(rgba, w, h, Some((w, h / n))),
         leads,
     })
 }
