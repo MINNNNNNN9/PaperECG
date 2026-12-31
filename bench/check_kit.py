@@ -25,10 +25,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache", type=Path, default=Path("bench/cache"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--wasm", type=Path, help="Engine to test. Default: dist/paperecg.wasm")
     args = parser.parse_args()
+    engine = [str(args.wasm)] if args.wasm else []
     args.out.mkdir(exist_ok=True, parents=True)
     rows = []
-    with subprocess.Popen(["node", str(Path(__file__).with_name("run.cjs"))],
+    with subprocess.Popen(["node", str(Path(__file__).with_name("run.cjs")), *engine],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         for key, digest in CHECKS.items():
             signal = load(args.cache, "records500/00000/" + key)
@@ -50,7 +52,7 @@ def main():
         writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
-    for key in ("pearson", "rmse_uv"):
+    for key in ("pearson", "rmse_uv", "centered_rmse_uv", "height_ratio"):
         print(key, "median", np.median([r[key] for r in rows]))
 
 

@@ -1,8 +1,9 @@
 // Stream raw RGBA pages through the actual release WebAssembly binary.
 const fs = require('node:fs');
 const path = require('node:path');
-const { readSheet, calibrated } = require('../web/engine.js');
-const binary = fs.readFileSync(path.join(__dirname, '..', 'dist', 'paperecg.wasm'));
+const { readSheet, calibrated, straighten } = require('../web/engine.js');
+// An older engine can be given as the first argument for comparisons.
+const binary = fs.readFileSync(process.argv[2] || path.join(__dirname, '..', 'dist', 'paperecg.wasm'));
 const wasm = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
 
 function read(bytes) {
@@ -22,8 +23,10 @@ while (true) {
   const ptr = wasm.prepare(w, h);
   if (!ptr) throw Error('Invalid dimensions');
   new Uint8Array(wasm.memory.buffer, ptr, w * h * 4).set(read(w * h * 4));
+  const page = wasm.straighten ? straighten(wasm) : { angle: 0, w, h };
   const sheet = readSheet(wasm, 50);
   if (sheet) {
+    sheet.page = page;
     sheet.leads.forEach((lead, index) => {
       delete lead.rows;
       const samples = calibrated(wasm, index, lead.w, sheet.pitch, 25, 10, lead.median);

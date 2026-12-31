@@ -39,7 +39,7 @@ def records(root, fold):
     assert hashlib.sha256(metadata).hexdigest() == METADATA, "Unexpected metadata revision"
     rows = csv.DictReader(metadata.decode("utf-8").splitlines())
     distinct = {r["patient_id"]: r["filename_hr"] for r in rows if int(r["strat_fold"]) == fold}
-    selection = random.Random(2026).sample(list(distinct.values()), {9: 8, 10: 100}[fold])
+    selection = random.Random(2026).sample(list(distinct.values()), {9: 40, 10: 100}[fold])
     assert all(re.fullmatch(r"records500/\d{5}/\d{5}_hr", f) for f in selection)
     return selection
 

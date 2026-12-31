@@ -1,5 +1,6 @@
 """Round-trip held-out PTB-XL signals through independently rendered paper layouts."""
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import csv
 import io
 import json
@@ -12,20 +13,25 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from data import NAMES, load, records
 
-# Number of primary rows, pixels/mm, row height in mm, trailing rhythm strip.
-CASES = {"3x4": (3, 10, 36, False), "6x2": (6, 8, 28, False),
-         "12x1": (12, 8, 21, False), "3x4-jpeg": (3, 7, 32, True)}
+# Number of primary rows, pixels/mm, row height in mm, trailing rhythm strips,
+# JPEG compression, scanner tilt. The first four conditions date from v0.2.0.
+CASES = {"3x4": (3, 10, 36, 0, False, False), "6x2": (6, 8, 28, 0, False, False),
+         "12x1": (12, 8, 21, 0, False, False), "3x4-jpeg": (3, 7, 32, 1, True, False),
+         "3x4-3r": (3, 8, 28, 3, False, False), "3x4-tilt": (3, 10, 36, 0, False, True),
+         "6x2-tilt": (6, 8, 28, 0, False, True), "12x1-tilt": (12, 8, 21, 0, False, True)}
+RHYTHM = [1, 6, 10]  # II, V1, V5
+MAX_TILT = 3.0
 
 
 def render(signal, case, seed):
-    n, ppm, height, rhythm = CASES[case]
+    n, ppm, height, rhythm, jpeg, tilt = CASES[case]
     rng = np.random.default_rng(seed)
     cols = 12 // n
     left, top, right, bottom = (rng.integers(3, 14, 4) * ppm).tolist()
     top += 8 * ppm
     width = ppm * 250
     block = height * ppm
-    w, h = width + left + right, top + (n + int(rhythm)) * block + bottom
+    w, h = width + left + right, top + (n + rhythm) * block + bottom
     img = Image.new("RGB", (w, h), (255, 253, 250))
     pen = ImageDraw.Draw(img)
     for i in range(0, max(w, h), ppm):
@@ -36,9 +42,9 @@ def render(signal, case, seed):
     pen.text((left, ppm), "ECG    25 mm/s    10 mm/mV", fill="black", font=font)
     # Render each original time sample (500 Hz) in paper coordinates.
     # Draw directly on a common page so tall deflections can cross boundaries.
-    for j in range(12+int(rhythm)):
-        r, c = (j % n, j // n) if j < 12 else (n, 0)
-        lead = j if j < 12 else 1
+    for j in range(12+rhythm):
+        r, c = (j % n, j // n) if j < 12 else (n + j - 12, 0)
+        lead = j if j < 12 else RHYTHM[j-12]
         start = c * 5000 // cols
         stop = (c+1) * 5000 // cols if j < 12 else 5000
         x0 = left + round(c * width / cols)
@@ -48,11 +54,16 @@ def render(signal, case, seed):
         x = np.minimum(x1-1, left + np.rint(np.arange(start, stop)*ppm/20)).astype(int)
         y = np.rint(y0 + block/2 - signal[start:stop, lead]*10*ppm).astype(int)
         pen.line(list(zip(x.tolist(), y.tolist())), fill="#222126", width=2, joint="curve")
-    if rhythm:
+    if tilt:
+        # Uniform in +/-3 degrees. A separate generator keeps margins unchanged.
+        angle = np.random.default_rng([seed, n]).uniform(-MAX_TILT, MAX_TILT)
+        img = img.rotate(angle, Image.Resampling.BICUBIC, expand=True, fillcolor=(255, 253, 250))
+    if jpeg:
         file = io.BytesIO()
         img.save(file, format="JPEG", quality=70)
         img = Image.open(io.BytesIO(file.getvalue()))
-    return img.convert("RGBA"), left, top
+    # Offsets of the upright page from its own center, unaffected by rotation.
+    return img.convert("RGBA"), left - w/2, top - h/2
 
 
 def infer(proc, img):
@@ -78,14 +89,18 @@ def measure(target, lead, row):
         row["centered_rmse_uv"] = round(float(centered*1000), 4)
         if a.std() > 0 and b.std() > 0:
             row["pearson"] = round(float(np.corrcoef(a,b)[0,1]), 6)
+        if np.ptp(ref) > 0:
+            row["height_ratio"] = round(float(np.ptp(pred)/np.ptp(ref)), 4)
         if a.std() > 0 and centered > 0:
             row["snr_db"] = round(float(20*np.log10(a.std()/centered)), 4)
 
 
 def score(sheet, signal, key, case, left, top):
-    n, ppm, height, rhythm = CASES[case]
+    n, ppm, height, rhythm, _, _ = CASES[case]
     cols = 12 // n
-    layout = bool(sheet and sheet["count"] == n and sheet["rhythm"] == int(rhythm))
+    layout = bool(sheet and sheet["count"] == n and sheet["rhythm"] == rhythm)
+    if sheet:
+        left, top = left + sheet["page"]["w"]/2, top + sheet["page"]["h"]/2
     pitch = sheet["pitch"] if sheet else 0
     calibrated = layout and abs(pitch / ppm - 1) <= 0.02
     for j, name in enumerate(NAMES):
@@ -94,7 +109,7 @@ def score(sheet, signal, key, case, left, top):
         row = dict(record=key.split("/")[-1], case=case, lead=name, layout=int(layout),
                    scale_ok=int(calibrated), detected_px_mm=round(pitch, 5),
                    located=0, covered=0, total=len(target), pearson=None, rmse_uv=None,
-                   centered_rmse_uv=None, snr_db=None)
+                   centered_rmse_uv=None, height_ratio=None, snr_db=None)
         if layout:
             lead = sheet["leads"][j]
             l = left + c * 250 * ppm / cols
@@ -123,7 +138,7 @@ def summary(rows):
                      coverage=round(sum(r["covered"] for r in group)/sum(r["total"] for r in group),6),
                      scored=sum(r["pearson"] is not None for r in group),
                      r_ge_090=sum(r["pearson"] is not None and r["pearson"]>=.9 for r in group))
-        for metric in ("pearson", "rmse_uv", "centered_rmse_uv", "snr_db"):
+        for metric in ("pearson", "rmse_uv", "centered_rmse_uv", "height_ratio", "snr_db"):
             values = [r[metric] for r in group if r[metric] is not None]
             if values:
                 stats[metric+"_p10_p50_p90"] = np.round(np.percentile(values,[10,50,90]),4).tolist()
@@ -131,28 +146,38 @@ def summary(rows):
     return result
 
 
+def work(job):
+    """Evaluate a few recordings in their own Node process."""
+    cache, wasm, cases, items = job
+    command = ["node", str(Path(__file__).with_name("run.cjs"))] + ([str(wasm)] if wasm else [])
+    rows = []
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        for i, key in items:
+            signal = load(cache, key)
+            for case in cases:
+                img, left, top = render(signal, case, 2026+i)
+                rows.extend(score(infer(proc, img), signal, key, case, left, top))
+        proc.stdin.close()
+        assert proc.wait() == 0
+    return rows
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--cache", type=Path, default=Path("bench/cache"))
     p.add_argument("--fold", type=int, choices=[9,10], default=9)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--cases", nargs="+", choices=list(CASES), default=list(CASES))
+    p.add_argument("--wasm", type=Path, help="Engine to test. Default: dist/paperecg.wasm")
+    p.add_argument("--jobs", type=int, default=4)
     args = p.parse_args()
-    keys = records(args.cache,args.fold)
+    items = list(enumerate(records(args.cache,args.fold)))
     args.out.mkdir(parents=True,exist_ok=True)
     start = time.monotonic()
-    rows = []
-    with subprocess.Popen(["node", str(Path(__file__).with_name("run.cjs"))],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-        for i, key in enumerate(keys):
-            signal = load(args.cache, key)
-            for case in CASES:
-                img,left,top = render(signal,case,2026+i)
-                sheet = infer(proc,img)
-                rows.extend(score(sheet,signal,key,case,left,top))
-            if (i+1) % 10 == 0:
-                print(i+1, "records in",round(time.monotonic()-start,1),"s",flush=True)
-        proc.stdin.close()
-        assert proc.wait()==0
+    chunks = [(args.cache, args.wasm, args.cases, items[i:i+5]) for i in range(0, len(items), 5)]
+    with ProcessPoolExecutor(args.jobs) as pool:
+        rows = [row for part in pool.map(work, chunks) for row in part]
+    print(len(items), "records in", round(time.monotonic()-start, 1), "s", flush=True)
     with (args.out/"leads.csv").open("w",newline="") as f:
         writer=csv.DictWriter(f,fieldnames=list(rows[0]),lineterminator="\n")
         writer.writeheader()
