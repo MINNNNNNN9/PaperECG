@@ -72,7 +72,7 @@ const words = {
     'Closely spaced rows can mix signals. Check V2–V5 in Overlay.',
     '密集排列可能混入鄰近波形，請用疊圖檢查 V2 至 V5。',
   ],
-  rhythm: ['Rhythm strips below the 12 leads excluded.', '已略過底部節律帶。'],
+  rhythm: ['Bottom rhythm strips included (R1–R3).', '已包含底部節律帶（R1–R3）。'],
   leveled: ['Page tilt corrected by', '頁面已自動轉正'],
   forced: ['Manual grid. Crop tightly to the 12 leads first.', '手動分格，請先緊貼 12 導程範圍裁切。'],
   failLayout: [
@@ -81,8 +81,8 @@ const words = {
   ],
   low: ['Low coverage. Inspect these leads before exporting', '下列導程涵蓋率過低，請檢查後再匯出'],
   step0: [
-    'Auto-detect supports standard 3 × 4, 6 × 2 and 12 × 1 sheets. Click a lead to inspect it. Use Check order to correct names. The 12-lead CSV uses local seconds within each strip and excludes rhythm strips below the leads.',
-    '自動辨識支援標準 3 × 4、6 × 2、12 × 1 格式。點選導程查看波形，使用「核對順序」修正名稱。12 導程 CSV 各段時間獨立起算，排除底部額外節律帶。',
+    'Auto-detect supports standard 3 × 4, 6 × 2 and 12 × 1 sheets. Click a lead or bottom rhythm strip (R1–R3) to inspect it. Use Check order to correct primary lead names. The full CSV uses local seconds within each strip.',
+    '自動辨識支援標準 3 × 4、6 × 2、12 × 1 格式。點選導程或底部節律帶（R1–R3）查看波形，使用「核對順序」修正主導程名稱。完整 CSV 各段時間獨立起算。',
   ],
   sample0: ['Lead II', '第二導程'],
   sample1: ['Baseline drift', '基線漂移'],
@@ -119,6 +119,8 @@ const words = {
   zero: ['Baseline', '基線'],
   pick: ['Set on image', '從圖片指定'],
   sensitivity: ['Trace sensitivity', '線條靈敏度'],
+  exportRate: ['Export rate', '匯出取樣率'],
+  nativeRate: ['Original', '原始'],
   export: ['Export CSV', '匯出 CSV'],
   privacy: ['Processed locally. Images never leave your browser.', '圖片僅在瀏覽器內處理，不會上傳。'],
   warning: ['For research only. Not for clinical use.', '僅供研究，請勿用於臨床診斷。'],
@@ -143,16 +145,16 @@ const words = {
     '開啟或拖入 20 MB 內的 PNG、JPG 或 WebP。請使用平整、背景色淺、波形深色的掃描圖。約 5° 以內的歪斜會依格線自動轉正。必要時裁掉標頭與校正方波。',
   ],
   step2: [
-    'Match speed and gain to the printout. Auto measures the small red squares and stays blank if 1 mm and 5 mm lines cannot be told apart. Check it against the image. If needed, use the ruler to click two adjacent heavy vertical lines 5 mm apart.',
-    '依照紙本設定紙速和增益。自動格距會估算紅色小格寬度，無法分辨 1 mm 與 5 mm 格線時會留空。請核對數值。若有誤，使用尺規依序點選相距 5 mm 的兩條相鄰粗格線。',
+    'Match speed and gain to the printout. Auto measures the small grid squares (red, green, blue or grayscale) and stays blank if 1 mm and 5 mm lines cannot be told apart or horizontal and vertical scales disagree. Check it against the image. If needed, use the ruler to click two adjacent heavy vertical lines 5 mm apart.',
+    '依照紙本設定紙速和增益。自動格距支援紅、綠、藍與黑白格線，無法分辨 1 mm 與 5 mm 格線或橫縱比例不一致時會留空。請核對數值。若有誤，使用尺規依序點選相距 5 mm 的兩條相鄰粗格線。',
   ],
   step3: [
     'Use Overlay to compare the trace with the ink. Change sensitivity for faint ink. The default zero is the median trace height. Set it manually on a flat segment if needed.',
     '開啟疊圖比對原始線條。若線條太淡，可提高靈敏度。基線預設為波形高度中位數，也可以點選平坦處手動設定。',
   ],
   step4: [
-    'Inspect the signal with the cursor and zoom controls. Coverage counts columns with ink. CSV contains one sample per working image column. Missing values are blank. Sampling reflects pixel spacing, not the recording device.',
-    '移動游標或放大檢視波形。涵蓋率是有偵測到線條的欄位比例。CSV 每個工作圖片像素欄輸出一筆，缺失值留空。取樣率來自圖片格距，與原始儀器取樣率無關。',
+    'Inspect the signal with the cursor, zoom controls or keyboard shortcuts (Left/Right to switch leads, Space for overlay, +/- to zoom). Coverage counts columns with ink. Export keeps one sample per working image column by default, or resamples linearly to 250 or 500 Hz while leaving missing values blank.',
+    '可用游標、縮放或鍵盤快捷鍵（左右鍵切換導程、空白鍵切換疊圖、+/- 縮放）檢視波形。涵蓋率是有偵測到線條的欄位比例。匯出預設每像素欄一筆，也可線性重採樣為 250 或 500 Hz，缺失值維持留空。',
   ],
   step5: [
     'The two axes must have the same pixels per mm. Perspective, shadows, overlapping leads and dense black grids may give incorrect results. Large images are scaled down to 8 megapixels and 8192 px per side.',
@@ -229,14 +231,19 @@ function readSheet(engine, sensitivity, forced = 0) {
   const [count, rhythm, pitch, len] = new Float32Array(engine.memory.buffer, ptr, 4);
   const data = new Float32Array(engine.memory.buffer, ptr, len);
   let offset = 4;
-  const leads = leadNames.map((name) => {
+  const readLead = (name) => {
     const [x, y, w, h, median, coverage, top, bottom] = data.subarray(offset, offset + 8);
     offset += 8;
     const rows = data.slice(offset, offset + w);
     offset += w;
     return { name, x, y, w, h, median, coverage, top, bottom, rows, zero: null };
-  });
-  return { count, rhythm, pitch, leads };
+  };
+  const leads = leadNames.map(readLead);
+  const rhythms = [];
+  for (let i = 0; i < rhythm && offset < len; i++) {
+    rhythms.push(readLead('R' + (i + 1)));
+  }
+  return { count, rhythm, pitch, leads, rhythms };
 }
 
 function calibrated(engine, index, size, pitch, speed, gain, zero) {
@@ -244,7 +251,41 @@ function calibrated(engine, index, size, pitch, speed, gain, zero) {
   return ptr ? new Float32Array(engine.memory.buffer, ptr, size * 2).slice() : null;
 }
 
-if (typeof module !== 'undefined') module.exports = { leadNames, readSheet, calibrated, straighten };
+// Linearly resample an interleaved (time_s, voltage_mV) trace to a fixed Hz
+// without extrapolating or bridging missing (NaN) gaps.
+function resampleSignal(signal, targetRate) {
+  if (!targetRate || !signal || signal.length < 4) return signal;
+  const n = signal.length / 2;
+  const dt = signal[2] - signal[0];
+  const endTime = signal[signal.length - 2];
+  if (!(dt > 0) || !(endTime > 0)) return signal;
+  const count = Math.floor(endTime * targetRate + 1e-9) + 1;
+  const out = new Float32Array(count * 2);
+  for (let k = 0; k < count; k++) {
+    const t = k / targetRate;
+    const pos = t / dt;
+    const i = Math.floor(pos);
+    const frac = pos - i;
+    let v;
+    if (i >= n - 1) {
+      v = signal[(n - 1) * 2 + 1];
+    } else if (frac <= 1e-7) {
+      v = signal[i * 2 + 1];
+    } else if (frac >= 1 - 1e-7) {
+      v = signal[(i + 1) * 2 + 1];
+    } else {
+      const v0 = signal[i * 2 + 1];
+      const v1 = signal[(i + 1) * 2 + 1];
+      v = Number.isFinite(v0) && Number.isFinite(v1) ? v0 + (v1 - v0) * frac : NaN;
+    }
+    out[k * 2] = t;
+    out[k * 2 + 1] = v;
+  }
+  return out;
+}
+
+if (typeof module !== 'undefined')
+  module.exports = { leadNames, readSheet, calibrated, resampleSignal, straighten };
 
 // Each fixture is rasterized first, then analyzed by the same Wasm pipeline as a scan.
 function canvas(w, h) {
@@ -487,8 +528,9 @@ function paperPlot() {
   }
   const { ctx, w, h } = surface('photo');
   const x = (i) => ((i - view.start + 0.5) * w) / view.size;
-  const offset = sheet ? sheet.leads[selected].viewTop : 0;
-  const height = sheet ? sheet.leads[selected].viewHeight : image.height;
+  const active = currentLead();
+  const offset = active ? active.viewTop : 0;
+  const height = active ? active.viewHeight : image.height;
   const y = (i) => ((i + 0.5 - offset) * h) / height;
   ctx.drawImage(image, view.start, offset, view.size, height, 0, 0, w, h);
   if ($('overlay').checked) {
@@ -622,7 +664,7 @@ function hover(e) {
   lines[0].style.top = '';
   lines[0].style.bottom = '';
   if (overview()) {
-    const lead = sheet.leads[selected];
+    const lead = currentLead();
     lines[0].style.left = (100 * (lead.x + i + 0.5)) / pageImage.width + '%';
     lines[0].style.top = (100 * lead.top) / pageImage.height + '%';
     lines[0].style.bottom = 100 * (1 - lead.bottom / pageImage.height) + '%';
@@ -736,6 +778,8 @@ let pageImage,
   isolated = false,
   uncertain = false;
 const overview = () => sheet && !isolated && zoom === 1 && !mode;
+const sheetStrips = () => (sheet ? [...sheet.leads, ...sheet.rhythms] : []);
+const currentLead = () => sheetStrips()[selected] || null;
 const leadButtons = leadNames.map((name, index) => {
   const b = document.createElement('button');
   b.textContent = name;
@@ -743,10 +787,24 @@ const leadButtons = leadNames.map((name, index) => {
   $('leadbuttons').append(b);
   return b;
 });
+let rhythmButtons = [];
+
+function syncRhythmButtons() {
+  const count = sheet ? sheet.rhythms.length : 0;
+  while (rhythmButtons.length > count) rhythmButtons.pop().remove();
+  while (rhythmButtons.length < count) {
+    const index = leadNames.length + rhythmButtons.length;
+    const b = document.createElement('button');
+    b.onclick = () => selectLead(index);
+    $('leadbuttons').append(b);
+    rhythmButtons.push(b);
+  }
+}
 
 function selectLead(index) {
-  selected = index;
-  const lead = sheet.leads[index];
+  const strips = sheetStrips();
+  selected = Math.max(0, Math.min(strips.length - 1, index));
+  const lead = strips[selected];
   const { x, y, w, h } = lead;
   image = canvas(w, h);
   image.getContext('2d').drawImage(pageImage, x, y, w, h, 0, 0, w, h);
@@ -791,6 +849,11 @@ function analyzePage(sensitivity) {
       lead.name = old.name;
       if (old.zero !== null) lead.zero = Math.max(0, Math.min(lead.h - 1, old.zero + old.y - lead.y));
     });
+    sheet.rhythms.forEach((lead, i) => {
+      const old = previous.rhythms?.[i];
+      if (old && old.zero !== null)
+        lead.zero = Math.max(0, Math.min(lead.h - 1, old.zero + old.y - lead.y));
+    });
   }
   autoPitch = sheet.pitch;
   if (!manualPitch) $('pitch').value = autoPitch ? Number(autoPitch.toFixed(3)) : '';
@@ -809,23 +872,26 @@ function sheetControls(issue, warnings) {
       : t('single');
   $('save').querySelector('span').textContent = t(multi ? 'exportAll' : 'export');
   $('saveOne').disabled = !!issue;
+  syncRhythmButtons();
   if (!multi) return;
-  const low = sheet.leads.filter((l) => l.coverage < 0.3);
+  const strips = sheetStrips();
+  const low = strips.filter((l) => l.coverage < 0.3);
   if (low.length) {
     $('save').disabled = true;
     warnings.push(t('low') + ' · ' + low.map((l) => l.name).join(', '));
   }
   $('layoutInfo').textContent = [
     Number($('layout').value) > 1 ? t('forced') : t('check'),
-    sheet.rhythm ? t('rhythm') : '',
+    sheet.rhythms.length ? t('rhythm') : '',
     sheet.count === 12 ? t('dense') : '',
   ].join(' ');
-  $('activeLead').textContent = sheet.leads[selected].name;
-  sheet.leads.forEach((l, i) => {
-    leadButtons[i].textContent = l.name;
-    leadButtons[i].setAttribute('aria-pressed', String(selected === i));
-    leadButtons[i].classList.toggle('weak', l.coverage < 0.3);
-    leadButtons[i].title = t('coverage') + ' ' + (l.coverage * 100).toFixed(1) + '%';
+  $('activeLead').textContent = strips[selected].name;
+  const buttons = [...leadButtons, ...rhythmButtons];
+  strips.forEach((l, i) => {
+    buttons[i].textContent = l.name;
+    buttons[i].setAttribute('aria-pressed', String(selected === i));
+    buttons[i].classList.toggle('weak', l.coverage < 0.3);
+    buttons[i].title = t('coverage') + ' ' + (l.coverage * 100).toFixed(1) + '%';
   });
 }
 
@@ -834,7 +900,7 @@ function sheetPlot() {
   const sx = w / pageImage.width,
     sy = h / pageImage.height;
   ctx.drawImage(pageImage, 0, 0, w, h);
-  const lead = sheet.leads[selected];
+  const lead = currentLead();
   ctx.fillStyle = 'rgba(28,90,238,.065)';
   ctx.strokeStyle = '#2760e8';
   ctx.lineWidth = 2;
@@ -850,7 +916,7 @@ function sheetPlot() {
   ctx.fillStyle = 'rgba(255,255,255,.38)';
   ctx.fillRect(0, 0, w, h);
   ctx.lineWidth = 1.5;
-  for (const l of sheet.leads) {
+  for (const l of sheetStrips()) {
     ctx.beginPath();
     let last = false;
     l.rows.forEach((v, i) => {
@@ -876,7 +942,7 @@ function sheetPlot() {
 function chooseCell(x, y) {
   x *= pageImage.width;
   y *= pageImage.height;
-  const i = sheet.leads.findIndex((l) => x >= l.x && x < l.x + l.w && y >= l.top && y < l.bottom);
+  const i = sheetStrips().findIndex((l) => x >= l.x && x < l.x + l.w && y >= l.top && y < l.bottom);
   if (i >= 0) selectLead(i);
 }
 $('focusLead').onclick = () => {
@@ -939,22 +1005,24 @@ $('confirmNames').onclick = () => {
 
 function exportSignal(allLeads) {
   if (!samples || uncertain || coverage < 0.3) return;
+  const targetRate = Number(document.querySelector('[name=exportRate]:checked')?.value || 0);
   const lines = [(allLeads ? 'lead,' : '') + 'time_s,voltage_mV'];
   const add = (signal, prefix) => {
-    for (let i = 0; i < signal.length; i += 2) {
-      const v = signal[i + 1];
-      lines.push(prefix + signal[i].toFixed(7) + ',' + (Number.isFinite(v) ? v.toFixed(6) : ''));
+    const out = resampleSignal(signal, targetRate);
+    for (let i = 0; i < out.length; i += 2) {
+      const v = out[i + 1];
+      lines.push(prefix + out[i].toFixed(7) + ',' + (Number.isFinite(v) ? v.toFixed(6) : ''));
     }
   };
   if (allLeads) {
     const speed = Number(document.querySelector('[name=speed]:checked').value);
     const gain = Number(document.querySelector('[name=gain]:checked').value);
     const pitch = manualPitch ? Number($('pitch').value) : autoPitch;
-    sheet.leads.forEach((l, i) =>
+    sheetStrips().forEach((l, i) =>
       add(calibrated(wasm, i, l.w, pitch, speed, gain, l.zero ?? l.median), l.name + ','),
     );
   } else add(samples, '');
-  const suffix = allLeads ? '-12-lead' : sheet ? '-' + sheet.leads[selected].name : '';
+  const suffix = allLeads ? '-12-lead' : sheet ? '-' + currentLead().name : '';
   download(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), 'paperecg' + suffix + '.csv');
 }
 $('saveOne').onclick = () => exportSignal(false);
@@ -1005,9 +1073,14 @@ function setImage(el) {
   $('layout').value = '0';
   reset();
 }
+let sensitivityFrame = 0;
 function reset() {
+  if (sensitivityFrame) {
+    cancelAnimationFrame(sensitivityFrame);
+    sensitivityFrame = 0;
+  }
   isolated = false;
-  sheet?.leads.forEach((l) => (l.zero = null));
+  sheetStrips().forEach((l) => (l.zero = null));
   mode = null;
   marker = null;
   manualPitch = false;
@@ -1015,6 +1088,7 @@ function reset() {
   $('sensitivity').value = 50;
   document.querySelector('[name=speed][value="25"]').checked = true;
   document.querySelector('[name=gain][value="10"]').checked = true;
+  document.querySelector('[name=exportRate][value="0"]').checked = true;
   $('position').value = 500;
   $('position').style.setProperty('--pct', '50%');
   zoom = 1;
@@ -1104,9 +1178,10 @@ $('photo').onclick = (e) => {
   }
   const col = view.start + x * view.size - 0.5;
   if (mode === 'zero') {
-    const row = sheet ? sheet.leads[selected].viewTop + y * sheet.leads[selected].viewHeight : y * image.height;
+    const active = currentLead();
+    const row = active ? active.viewTop + y * active.viewHeight : y * image.height;
     manualZero = Math.max(0, Math.min(image.height - 1, row - 0.5));
-    if (sheet) sheet.leads[selected].zero = manualZero;
+    if (active) active.zero = manualZero;
     cancelMode();
   } else if (mode === 'ruler') {
     if (marker === null) {
@@ -1130,7 +1205,7 @@ $('autoGrid').onclick = () => {
   analyze();
 };
 $('autoZero').onclick = () => {
-  if (sheet) sheet.leads[selected].zero = null;
+  if (currentLead()) currentLead().zero = null;
   manualZero = null;
   cancelMode();
 };
@@ -1138,7 +1213,17 @@ $('pitch').oninput = () => {
   manualPitch = true;
   cancelMode();
 };
-$('sensitivity').oninput = analyze;
+$('sensitivity').oninput = () => {
+  const sensitivity = Number($('sensitivity').value);
+  $('value').textContent = sensitivity + '%';
+  $('sensitivity').style.setProperty('--pct', sensitivity + '%');
+  if (!sensitivityFrame) {
+    sensitivityFrame = requestAnimationFrame(() => {
+      sensitivityFrame = 0;
+      analyze();
+    });
+  }
+};
 all('input[type=radio]').forEach((el) => (el.onchange = update));
 $('reset').onclick = reset;
 $('save').onclick = () => {
@@ -1168,6 +1253,29 @@ document.addEventListener('keydown', (e) => {
     menu(false);
     if (document.querySelector('.large')) $('expand').click();
     if (mode) cancelMode();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if (sheet && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault();
+    const total = sheetStrips().length;
+    selectLead((selected + (e.key === 'ArrowRight' ? 1 : total - 1)) % total);
+  } else if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'A') {
+    e.preventDefault();
+    $('overlay').checked = !$('overlay').checked;
+    $('compare').hidden = !$('overlay').checked;
+    render();
+  } else if ((e.key === '+' || e.key === '=') && !$('plus').disabled) {
+    e.preventDefault();
+    zoomTo(zoom * 2);
+  } else if ((e.key === '-' || e.key === '_') && !$('minus').disabled) {
+    e.preventDefault();
+    zoomTo(zoom / 2);
+  } else if (e.key === '0' && zoom !== 1) {
+    e.preventDefault();
+    zoomTo(1);
   }
 });
 $('lang').onclick = () => {

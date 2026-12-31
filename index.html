@@ -12,7 +12,7 @@
 <body>
 <header><nav class="frame">
   <a class="brand" href="./"><img src="icon.svg" alt="" width="34" height="34">PaperECG</a>
-  <span class="version">v0.3.0</span>
+  <span class="version">v0.4.0</span>
   <div class="navlinks">
     <button id="guide" class="plain"><i data-icon="book"></i><span data-t="guide">Guide</span></button>
     <button id="lang" class="plain"><i data-icon="globe"></i><span id="language">繁中</span></button>
@@ -138,6 +138,13 @@
           <div class="fieldTitle"><label for="sensitivity" data-t="sensitivity">Trace sensitivity</label><output for="sensitivity" id="value">50%</output></div>
           <input type="range" id="sensitivity" min="0" max="100" value="50">
         </div>
+        <fieldset><legend><span data-t="exportRate">Export rate</span><small>Hz</small></legend>
+          <div class="segments">
+            <label><input type="radio" name="exportRate" value="0" checked><span data-t="nativeRate">Original</span></label>
+            <label><input type="radio" name="exportRate" value="250"><span>250</span></label>
+            <label><input type="radio" name="exportRate" value="500"><span>500</span></label>
+          </div>
+        </fieldset>
         <button class="primary" id="save" disabled><i data-icon="download"></i><span data-t="export">Export CSV</span></button>
       </div>
     </section>
