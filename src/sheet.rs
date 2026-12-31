@@ -141,19 +141,116 @@ struct Ink {
     shared: bool,
 }
 
+// Exact minimum-cost 1-to-1 assignment of `n` rows to `m >= n` columns.
+fn hungarian(cost: &[f32], n: usize, m: usize) -> Vec<usize> {
+    let mut u = vec![0.0f32; n + 1];
+    let mut v = vec![0.0f32; m + 1];
+    let mut p = vec![0usize; m + 1];
+    let mut way = vec![0usize; m + 1];
+    for i in 1..=n {
+        p[0] = i;
+        let mut j0 = 0usize;
+        let mut minv = vec![f32::INFINITY; m + 1];
+        let mut used = vec![false; m + 1];
+        loop {
+            used[j0] = true;
+            let i0 = p[j0];
+            let mut delta = f32::INFINITY;
+            let mut j1 = 0usize;
+            for j in 1..=m {
+                if !used[j] {
+                    let cur = cost[(i0 - 1) * m + (j - 1)] - u[i0] - v[j];
+                    if cur < minv[j] {
+                        minv[j] = cur;
+                        way[j] = j0;
+                    }
+                    if minv[j] < delta {
+                        delta = minv[j];
+                        j1 = j;
+                    }
+                }
+            }
+            for j in 0..=m {
+                if used[j] {
+                    u[p[j]] += delta;
+                    v[j] -= delta;
+                } else {
+                    minv[j] -= delta;
+                }
+            }
+            j0 = j1;
+            if p[j0] == 0 {
+                break;
+            }
+        }
+        loop {
+            let j1 = way[j0];
+            p[j0] = p[j1];
+            j0 = j1;
+            if j0 == 0 {
+                break;
+            }
+        }
+    }
+    let mut assign = vec![0usize; n];
+    for j in 1..=m {
+        if p[j] != 0 {
+            assign[p[j] - 1] = j - 1;
+        }
+    }
+    assign
+}
+
 // Follow every printed row across the page at once.
 //
-// Tall deflections in dense layouts reach into the neighboring rows. Outside
-// its own row, a path prefers ink that no other row has claimed. This lets a
-// peak pass through a neighbor's line and return to its own.
+// Tall deflections in dense layouts reach into the neighboring rows. Seeding
+// each column with a joint 1-to-1 assignment breaks multi-row shift deadlocks
+// when several adjacent leads peak together; alternating DP sweeps then enforce
+// smooth continuity across merged vertical strokes.
 fn follow_rows(cols: &[Vec<Run>], centers: &[usize], step: f32) -> Vec<Vec<Option<Ink>>> {
+    const INNER_DIST: f32 = 2.4;
+    const OUTER_DIST: f32 = 0.4;
+    const DUMMY: f32 = 4.0;
+    let n = centers.len();
     let mut claims: Vec<Vec<u16>> = cols.iter().map(|c| vec![0; c.len()]).collect();
-    let mut paths: Vec<Vec<Option<usize>>> = vec![vec![None; cols.len()]; centers.len()];
+    let mut paths: Vec<Vec<Option<usize>>> = vec![vec![None; cols.len()]; n];
+    let mut cost = Vec::new();
+    for (x, col) in cols.iter().enumerate() {
+        let k = col.len();
+        if k == 0 {
+            continue;
+        }
+        let m = k + n;
+        cost.clear();
+        cost.resize(n * m, DUMMY);
+        for (r, &center) in centers.iter().enumerate() {
+            let c = center as f32;
+            for (j, run) in col.iter().enumerate() {
+                let away = (run.top as f32 - c).max(c - run.end as f32).max(0.) / step;
+                cost[r * m + j] = if away > 2.5 {
+                    1e4
+                } else {
+                    let tail = (away - 1.5).max(0.);
+                    run.faint
+                        + away.min(0.5) * INNER_DIST
+                        + (away - 0.5).max(0.) * OUTER_DIST
+                        + tail * tail * 2.0
+                };
+            }
+        }
+        let assign = hungarian(&cost, n, m);
+        for (r, &j) in assign.iter().enumerate() {
+            if j < k && cost[r * m + j] < DUMMY {
+                paths[r][x] = Some(j);
+                claims[x][j] += 1;
+            }
+        }
+    }
     for sweep in 0..4 {
         let order: Vec<usize> = if sweep % 2 == 0 {
-            (0..centers.len()).collect()
+            (0..n).collect()
         } else {
-            (0..centers.len()).rev().collect()
+            (0..n).rev().collect()
         };
         for row in order {
             let path = &mut paths[row];
@@ -162,13 +259,16 @@ fn follow_rows(cols: &[Vec<Run>], centers: &[usize], step: f32) -> Vec<Vec<Optio
                     claims[x][*j] -= 1;
                 }
             }
-            *path = follow_row(cols, &claims, centers[row] as f32, step, sweep > 0);
+            *path = follow_row(cols, &claims, centers[row] as f32, step, true);
             for (x, run) in path.iter().enumerate() {
                 if let Some(j) = run {
                     claims[x][*j] += 1;
                 }
             }
         }
+    }
+    if n >= 2 {
+        refine_pairs(cols, &mut paths, &mut claims, centers, step);
     }
     paths
         .iter()
@@ -186,6 +286,190 @@ fn follow_rows(cols: &[Vec<Run>], centers: &[usize], step: f32) -> Vec<Vec<Optio
         .collect()
 }
 
+// Joint 2-row Viterbi refinement on localized conflict windows where adjacent
+// rows share ink or leave nearby dark runs unclaimed. Solves both rows at once
+// to break crossing/shift deadlocks that single-row sweeps cannot escape.
+fn refine_pairs(
+    cols: &[Vec<Run>],
+    paths: &mut [Vec<Option<usize>>],
+    claims: &mut [Vec<u16>],
+    centers: &[usize],
+    step: f32,
+) {
+    const INNER_DIST: f32 = 2.4;
+    const OUTER_DIST: f32 = 0.4;
+    const CLAIMED: f32 = 2.8;
+    const OVERLAP: f32 = 1.8;
+    const PAIR_SHARE: f32 = 3.5;
+    const ORPHAN_BONUS: f32 = 1.2;
+    const PAD: usize = 6;
+    let w = cols.len();
+    let n = centers.len();
+    let pairs: Vec<usize> = (0..n - 1).chain((0..n - 1).rev()).collect();
+    for a in pairs {
+        let b = a + 1;
+        let (ca, cb) = (centers[a] as f32, centers[b] as f32);
+        // Only activate on columns where adjacent rows actually collide on a run.
+        let active: Vec<bool> = (0..w)
+            .map(|x| paths[a][x].is_some() && paths[a][x] == paths[b][x])
+            .collect();
+        let mut x = 0;
+        while x < w {
+            if !active[x] {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < w
+                && (active[x] || (x + 1 < w && active[x + 1]) || (x + 2 < w && active[x + 2]))
+            {
+                x += 1;
+            }
+            let x0 = start.saturating_sub(PAD);
+            let x1 = (x + PAD).min(w - 1);
+            if x1 <= x0 + 1 {
+                continue;
+            }
+            let (Some(sa0), Some(sb0), Some(sa1), Some(sb1)) =
+                (paths[a][x0], paths[b][x0], paths[a][x1], paths[b][x1])
+            else {
+                continue;
+            };
+            // Temporarily remove (a, b) from claims inside [x0..=x1].
+            for col_x in x0..=x1 {
+                if let Some(j) = paths[a][col_x] {
+                    claims[col_x][j] -= 1;
+                }
+                if let Some(j) = paths[b][col_x] {
+                    claims[col_x][j] -= 1;
+                }
+            }
+            let len = x1 - x0 + 1;
+            let mut states: Vec<Vec<(usize, usize)>> = Vec::with_capacity(len);
+            let mut costs: Vec<Vec<f32>> = Vec::with_capacity(len);
+            let mut backs: Vec<Vec<usize>> = Vec::with_capacity(len);
+            let mut ok = true;
+            for t in 0..len {
+                let cx = x0 + t;
+                let (cands_a, cands_b): (Vec<usize>, Vec<usize>) = if t == 0 {
+                    (vec![sa0], vec![sb0])
+                } else if t == len - 1 {
+                    (vec![sa1], vec![sb1])
+                } else {
+                    let fa: Vec<usize> = (0..cols[cx].len())
+                        .filter(|&j| {
+                            let r = &cols[cx][j];
+                            (r.top as f32 - ca).max(ca - r.end as f32).max(0.) / step <= 2.5
+                        })
+                        .collect();
+                    let fb: Vec<usize> = (0..cols[cx].len())
+                        .filter(|&j| {
+                            let r = &cols[cx][j];
+                            (r.top as f32 - cb).max(cb - r.end as f32).max(0.) / step <= 2.5
+                        })
+                        .collect();
+                    (fa, fb)
+                };
+                if cands_a.is_empty() || cands_b.is_empty() || cands_a.len() * cands_b.len() > 64 {
+                    ok = false;
+                    break;
+                }
+                let mut st = Vec::with_capacity(cands_a.len() * cands_b.len());
+                let mut ct = Vec::with_capacity(cands_a.len() * cands_b.len());
+                let mut bk = Vec::with_capacity(cands_a.len() * cands_b.len());
+                let own_single = |c: f32, j: usize| {
+                    let r = &cols[cx][j];
+                    let away = (r.top as f32 - c).max(c - r.end as f32).max(0.) / step;
+                    let dist = away.min(0.5) * INNER_DIST + (away - 0.5).max(0.) * OUTER_DIST;
+                    let taken = if claims[cx][j] > 0 {
+                        if away > 0.5 {
+                            CLAIMED
+                        } else if away > 0.08 {
+                            OVERLAP
+                        } else {
+                            0.
+                        }
+                    } else {
+                        0.
+                    };
+                    (r.faint + dist + taken, away)
+                };
+                for &ja in &cands_a {
+                    let (ea, away_a) = own_single(ca, ja);
+                    for &jb in &cands_b {
+                        let (eb, away_b) = own_single(cb, jb);
+                        let mut emit = ea + eb;
+                        if ja == jb {
+                            let r = &cols[cx][ja];
+                            let merged = (r.end - r.top) as f32 > step * 1.2;
+                            if !merged && away_a > 0.08 && away_b > 0.08 {
+                                emit += PAIR_SHARE;
+                            }
+                            if claims[cx][ja] == 0 {
+                                emit -= ORPHAN_BONUS;
+                            }
+                        } else {
+                            if claims[cx][ja] == 0 {
+                                emit -= ORPHAN_BONUS;
+                            }
+                            if claims[cx][jb] == 0 {
+                                emit -= ORPHAN_BONUS;
+                            }
+                        }
+                        if t == 0 {
+                            st.push((ja, jb));
+                            ct.push(emit);
+                            bk.push(0);
+                        } else {
+                            let prev_st = &states[t - 1];
+                            let prev_ct = &costs[t - 1];
+                            let ra = &cols[cx][ja];
+                            let rb = &cols[cx][jb];
+                            let mut best = (0usize, f32::INFINITY);
+                            for (pi, &(pa, pb)) in prev_st.iter().enumerate() {
+                                let qa = &cols[cx - 1][pa];
+                                let qb = &cols[cx - 1][pb];
+                                let la = ra.gap(qa).min(32.) * 2.
+                                    + (qa.center - ra.center).abs() * 0.025;
+                                let lb = rb.gap(qb).min(32.) * 2.
+                                    + (qb.center - rb.center).abs() * 0.025;
+                                let v = prev_ct[pi] + la + lb;
+                                if v < best.1 {
+                                    best = (pi, v);
+                                }
+                            }
+                            st.push((ja, jb));
+                            ct.push(best.1 + emit);
+                            bk.push(best.0);
+                        }
+                    }
+                }
+                states.push(st);
+                costs.push(ct);
+                backs.push(bk);
+            }
+            if ok {
+                let mut cur = 0usize;
+                for t in (0..len).rev() {
+                    let (ja, jb) = states[t][cur];
+                    paths[a][x0 + t] = Some(ja);
+                    paths[b][x0 + t] = Some(jb);
+                    cur = backs[t][cur];
+                }
+            }
+            // Restore claims inside [x0..=x1].
+            for col_x in x0..=x1 {
+                if let Some(j) = paths[a][col_x] {
+                    claims[col_x][j] += 1;
+                }
+                if let Some(j) = paths[b][col_x] {
+                    claims[col_x][j] += 1;
+                }
+            }
+        }
+    }
+}
+
 // Cheapest path for one row. The last state of each column means no ink.
 fn follow_row(
     cols: &[Vec<Run>],
@@ -201,7 +485,7 @@ fn follow_row(
     const INNER_DIST: f32 = 2.4;
     const OUTER_DIST: f32 = 0.4;
     const CLAIMED: f32 = 2.8;
-    const OVERLAP: f32 = 1.0;
+    const OVERLAP: f32 = 1.8;
     // Once for each start or end of a gap.
     const LIFT: f32 = 24.;
     let own = |x: usize, j: usize| {

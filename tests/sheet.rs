@@ -350,3 +350,40 @@ fn keeps_drifting_baseline_in_dense_layout() {
         );
     }
 }
+
+// Three adjacent rows in 12 x 1 firing tall simultaneous upward peaks (> 1.4 * step)
+// at the same columns must keep their own peaks instead of cascading onto neighbors.
+#[test]
+fn simultaneous_tall_peaks_in_dense_layout_do_not_shift() {
+    let mut img = page(12, 0);
+    let rows = [64 + 56 * 8, 64 + 56 * 9, 64 + 56 * 10];
+    let amps = [88.0f32, 92.0f32, 82.0f32];
+    for x in 460..540 {
+        for y in (rows[0] - 100)..(rows[2] + 26) {
+            set(&mut img, 1000, x, y, 255);
+        }
+    }
+    for (&row, &amp) in rows.iter().zip(&amps) {
+        let height = |x: usize| amp * (1. - (x as f32 - 500.).abs() / 12.).max(0.);
+        for x in 460..540usize {
+            let (a, b) = (height(x), height(x + 1));
+            let y = |v: f32| (row as f32 - v).round() as usize;
+            for v in y(a.max(b))..y(a.min(b)) + 2 {
+                set(&mut img, 1000, x, v, 20);
+                set(&mut img, 1000, x + 1, v, 20);
+            }
+        }
+    }
+    let sheet = split_sheet(&img, 1000, 800, 50, 0).unwrap();
+    for (idx, (&row, &amp)) in [8usize, 9, 10].into_iter().zip(rows.iter().zip(&amps)) {
+        let l = &sheet.leads[idx];
+        let top = (480..520)
+            .map(|x| l.trace.rows[x - l.x] + l.y as f32)
+            .fold(f32::MAX, f32::min);
+        assert!(
+            (top - (row as f32 - amp)).abs() < 6.,
+            "lead {idx} peak at {top}, expected {}",
+            row as f32 - amp
+        );
+    }
+}
