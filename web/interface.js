@@ -117,6 +117,8 @@ const words = {
   zero: ['Baseline', '基線'],
   pick: ['Set on image', '從圖片指定'],
   sensitivity: ['Trace sensitivity', '線條靈敏度'],
+  exportRate: ['Export rate', '匯出取樣率'],
+  nativeRate: ['Original', '原始'],
   export: ['Export CSV', '匯出 CSV'],
   privacy: ['Processed locally. Images never leave your browser.', '圖片僅在瀏覽器內處理，不會上傳。'],
   warning: ['For research only. Not for clinical use.', '僅供研究，請勿用於臨床診斷。'],
@@ -149,8 +151,8 @@ const words = {
     '開啟疊圖比對原始線條。若線條太淡，可提高靈敏度。基線預設為波形高度中位數，也可以點選平坦處手動設定。',
   ],
   step4: [
-    'Inspect the signal with the cursor and zoom controls. Coverage counts columns with ink. CSV contains one sample per working image column. Missing values are blank. Sampling reflects pixel spacing, not the recording device.',
-    '移動游標或放大檢視波形。涵蓋率是有偵測到線條的欄位比例。CSV 每個工作圖片像素欄輸出一筆，缺失值留空。取樣率來自圖片格距，與原始儀器取樣率無關。',
+    'Inspect the signal with the cursor, zoom controls or keyboard shortcuts (Left/Right to switch leads, Space for overlay, +/- to zoom). Coverage counts columns with ink. Export keeps one sample per working image column by default, or resamples linearly to 250 or 500 Hz while leaving missing values blank.',
+    '可用游標、縮放或鍵盤快捷鍵（左右鍵切換導程、空白鍵切換疊圖、+/- 縮放）檢視波形。涵蓋率是有偵測到線條的欄位比例。匯出預設每像素欄一筆，也可線性重採樣為 250 或 500 Hz，缺失值維持留空。',
   ],
   step5: [
     'The two axes must have the same pixels per mm. Perspective, shadows, overlapping leads and dense black grids may give incorrect results. Large images are scaled down to 8 megapixels and 8192 px per side.',

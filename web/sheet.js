@@ -274,11 +274,13 @@ $('confirmNames').onclick = () => {
 
 function exportSignal(allLeads) {
   if (!samples || uncertain || coverage < 0.3) return;
+  const targetRate = Number(document.querySelector('[name=exportRate]:checked')?.value || 0);
   const lines = [(allLeads ? 'lead,' : '') + 'time_s,voltage_mV'];
   const add = (signal, prefix) => {
-    for (let i = 0; i < signal.length; i += 2) {
-      const v = signal[i + 1];
-      lines.push(prefix + signal[i].toFixed(7) + ',' + (Number.isFinite(v) ? v.toFixed(6) : ''));
+    const out = resampleSignal(signal, targetRate);
+    for (let i = 0; i < out.length; i += 2) {
+      const v = out[i + 1];
+      lines.push(prefix + out[i].toFixed(7) + ',' + (Number.isFinite(v) ? v.toFixed(6) : ''));
     }
   };
   if (allLeads) {

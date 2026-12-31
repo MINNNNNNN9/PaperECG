@@ -31,4 +31,38 @@ function calibrated(engine, index, size, pitch, speed, gain, zero) {
   return ptr ? new Float32Array(engine.memory.buffer, ptr, size * 2).slice() : null;
 }
 
-if (typeof module !== 'undefined') module.exports = { leadNames, readSheet, calibrated, straighten };
+// Linearly resample an interleaved (time_s, voltage_mV) trace to a fixed Hz
+// without extrapolating or bridging missing (NaN) gaps.
+function resampleSignal(signal, targetRate) {
+  if (!targetRate || !signal || signal.length < 4) return signal;
+  const n = signal.length / 2;
+  const dt = signal[2] - signal[0];
+  const endTime = signal[signal.length - 2];
+  if (!(dt > 0) || !(endTime > 0)) return signal;
+  const count = Math.floor(endTime * targetRate + 1e-9) + 1;
+  const out = new Float32Array(count * 2);
+  for (let k = 0; k < count; k++) {
+    const t = k / targetRate;
+    const pos = t / dt;
+    const i = Math.floor(pos);
+    const frac = pos - i;
+    let v;
+    if (i >= n - 1) {
+      v = signal[(n - 1) * 2 + 1];
+    } else if (frac <= 1e-7) {
+      v = signal[i * 2 + 1];
+    } else if (frac >= 1 - 1e-7) {
+      v = signal[(i + 1) * 2 + 1];
+    } else {
+      const v0 = signal[i * 2 + 1];
+      const v1 = signal[(i + 1) * 2 + 1];
+      v = Number.isFinite(v0) && Number.isFinite(v1) ? v0 + (v1 - v0) * frac : NaN;
+    }
+    out[k * 2] = t;
+    out[k * 2 + 1] = v;
+  }
+  return out;
+}
+
+if (typeof module !== 'undefined')
+  module.exports = { leadNames, readSheet, calibrated, resampleSignal, straighten };
