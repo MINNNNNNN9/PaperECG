@@ -122,7 +122,10 @@ mod tests {
         let cx = page.w / 2;
         let cy = page.h / 2;
         let center_luma = page.rgba[(cy * page.w + cx) * 4];
-        assert!(center_luma < 40, "center pixel should stay dark: {center_luma}");
+        assert!(
+            center_luma < 40,
+            "center pixel should stay dark: {center_luma}"
+        );
         assert_eq!(page.rgba[(cy * page.w + cx) * 4 + 3], 255);
     }
 }
