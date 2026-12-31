@@ -70,7 +70,7 @@ const words = {
     'Closely spaced rows can mix signals. Check V2–V5 in Overlay.',
     '密集排列可能混入鄰近波形，請用疊圖檢查 V2 至 V5。',
   ],
-  rhythm: ['Rhythm strips below the 12 leads excluded.', '已略過底部節律帶。'],
+  rhythm: ['Bottom rhythm strips included (R1–R3).', '已包含底部節律帶（R1–R3）。'],
   leveled: ['Page tilt corrected by', '頁面已自動轉正'],
   forced: ['Manual grid. Crop tightly to the 12 leads first.', '手動分格，請先緊貼 12 導程範圍裁切。'],
   failLayout: [
@@ -79,8 +79,8 @@ const words = {
   ],
   low: ['Low coverage. Inspect these leads before exporting', '下列導程涵蓋率過低，請檢查後再匯出'],
   step0: [
-    'Auto-detect supports standard 3 × 4, 6 × 2 and 12 × 1 sheets. Click a lead to inspect it. Use Check order to correct names. The 12-lead CSV uses local seconds within each strip and excludes rhythm strips below the leads.',
-    '自動辨識支援標準 3 × 4、6 × 2、12 × 1 格式。點選導程查看波形，使用「核對順序」修正名稱。12 導程 CSV 各段時間獨立起算，排除底部額外節律帶。',
+    'Auto-detect supports standard 3 × 4, 6 × 2 and 12 × 1 sheets. Click a lead or bottom rhythm strip (R1–R3) to inspect it. Use Check order to correct primary lead names. The full CSV uses local seconds within each strip.',
+    '自動辨識支援標準 3 × 4、6 × 2、12 × 1 格式。點選導程或底部節律帶（R1–R3）查看波形，使用「核對順序」修正主導程名稱。完整 CSV 各段時間獨立起算。',
   ],
   sample0: ['Lead II', '第二導程'],
   sample1: ['Baseline drift', '基線漂移'],

@@ -43,6 +43,7 @@ fn detects_all_layouts_including_rhythm_strips() {
         let sheet = split_sheet(&page(n, extra), 1000, 800, 50, 0).unwrap();
         assert_eq!((sheet.row_count, sheet.rhythm_rows), (n, extra));
         assert_eq!(sheet.leads.len(), 12);
+        assert_eq!(sheet.rhythms.len(), extra);
         assert!(sheet.pitch.is_none());
         for (idx, l) in sheet.leads.iter().enumerate() {
             assert_eq!(l.x, 40 + (idx / n) * (920 / (12 / n)));
@@ -50,6 +51,13 @@ fn detects_all_layouts_including_rhythm_strips() {
             assert!((l.band.0..l.band.1).contains(&expected));
             assert!(l.trace.coverage > 0.99);
             assert_eq!(l.trace.rows.len(), 920 / (12 / n));
+        }
+        for (r, strip) in sheet.rhythms.iter().enumerate() {
+            assert_eq!(strip.x, 40);
+            let expected = 64 + 56 * (n + r);
+            assert!((strip.band.0..strip.band.1).contains(&expected));
+            assert!(strip.trace.coverage > 0.99);
+            assert_eq!(strip.trace.rows.len(), 920);
         }
     }
 }

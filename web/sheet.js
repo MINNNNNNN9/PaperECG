@@ -71,6 +71,8 @@ let pageImage,
   isolated = false,
   uncertain = false;
 const overview = () => sheet && !isolated && zoom === 1 && !mode;
+const sheetStrips = () => (sheet ? [...sheet.leads, ...sheet.rhythms] : []);
+const currentLead = () => sheetStrips()[selected] || null;
 const leadButtons = leadNames.map((name, index) => {
   const b = document.createElement('button');
   b.textContent = name;
@@ -78,10 +80,24 @@ const leadButtons = leadNames.map((name, index) => {
   $('leadbuttons').append(b);
   return b;
 });
+let rhythmButtons = [];
+
+function syncRhythmButtons() {
+  const count = sheet ? sheet.rhythms.length : 0;
+  while (rhythmButtons.length > count) rhythmButtons.pop().remove();
+  while (rhythmButtons.length < count) {
+    const index = leadNames.length + rhythmButtons.length;
+    const b = document.createElement('button');
+    b.onclick = () => selectLead(index);
+    $('leadbuttons').append(b);
+    rhythmButtons.push(b);
+  }
+}
 
 function selectLead(index) {
-  selected = index;
-  const lead = sheet.leads[index];
+  const strips = sheetStrips();
+  selected = Math.max(0, Math.min(strips.length - 1, index));
+  const lead = strips[selected];
   const { x, y, w, h } = lead;
   image = canvas(w, h);
   image.getContext('2d').drawImage(pageImage, x, y, w, h, 0, 0, w, h);
@@ -126,6 +142,11 @@ function analyzePage(sensitivity) {
       lead.name = old.name;
       if (old.zero !== null) lead.zero = Math.max(0, Math.min(lead.h - 1, old.zero + old.y - lead.y));
     });
+    sheet.rhythms.forEach((lead, i) => {
+      const old = previous.rhythms?.[i];
+      if (old && old.zero !== null)
+        lead.zero = Math.max(0, Math.min(lead.h - 1, old.zero + old.y - lead.y));
+    });
   }
   autoPitch = sheet.pitch;
   if (!manualPitch) $('pitch').value = autoPitch ? Number(autoPitch.toFixed(3)) : '';
@@ -144,23 +165,26 @@ function sheetControls(issue, warnings) {
       : t('single');
   $('save').querySelector('span').textContent = t(multi ? 'exportAll' : 'export');
   $('saveOne').disabled = !!issue;
+  syncRhythmButtons();
   if (!multi) return;
-  const low = sheet.leads.filter((l) => l.coverage < 0.3);
+  const strips = sheetStrips();
+  const low = strips.filter((l) => l.coverage < 0.3);
   if (low.length) {
     $('save').disabled = true;
     warnings.push(t('low') + ' · ' + low.map((l) => l.name).join(', '));
   }
   $('layoutInfo').textContent = [
     Number($('layout').value) > 1 ? t('forced') : t('check'),
-    sheet.rhythm ? t('rhythm') : '',
+    sheet.rhythms.length ? t('rhythm') : '',
     sheet.count === 12 ? t('dense') : '',
   ].join(' ');
-  $('activeLead').textContent = sheet.leads[selected].name;
-  sheet.leads.forEach((l, i) => {
-    leadButtons[i].textContent = l.name;
-    leadButtons[i].setAttribute('aria-pressed', String(selected === i));
-    leadButtons[i].classList.toggle('weak', l.coverage < 0.3);
-    leadButtons[i].title = t('coverage') + ' ' + (l.coverage * 100).toFixed(1) + '%';
+  $('activeLead').textContent = strips[selected].name;
+  const buttons = [...leadButtons, ...rhythmButtons];
+  strips.forEach((l, i) => {
+    buttons[i].textContent = l.name;
+    buttons[i].setAttribute('aria-pressed', String(selected === i));
+    buttons[i].classList.toggle('weak', l.coverage < 0.3);
+    buttons[i].title = t('coverage') + ' ' + (l.coverage * 100).toFixed(1) + '%';
   });
 }
 
@@ -169,7 +193,7 @@ function sheetPlot() {
   const sx = w / pageImage.width,
     sy = h / pageImage.height;
   ctx.drawImage(pageImage, 0, 0, w, h);
-  const lead = sheet.leads[selected];
+  const lead = currentLead();
   ctx.fillStyle = 'rgba(28,90,238,.065)';
   ctx.strokeStyle = '#2760e8';
   ctx.lineWidth = 2;
@@ -185,7 +209,7 @@ function sheetPlot() {
   ctx.fillStyle = 'rgba(255,255,255,.38)';
   ctx.fillRect(0, 0, w, h);
   ctx.lineWidth = 1.5;
-  for (const l of sheet.leads) {
+  for (const l of sheetStrips()) {
     ctx.beginPath();
     let last = false;
     l.rows.forEach((v, i) => {
@@ -211,7 +235,7 @@ function sheetPlot() {
 function chooseCell(x, y) {
   x *= pageImage.width;
   y *= pageImage.height;
-  const i = sheet.leads.findIndex((l) => x >= l.x && x < l.x + l.w && y >= l.top && y < l.bottom);
+  const i = sheetStrips().findIndex((l) => x >= l.x && x < l.x + l.w && y >= l.top && y < l.bottom);
   if (i >= 0) selectLead(i);
 }
 $('focusLead').onclick = () => {
@@ -287,11 +311,11 @@ function exportSignal(allLeads) {
     const speed = Number(document.querySelector('[name=speed]:checked').value);
     const gain = Number(document.querySelector('[name=gain]:checked').value);
     const pitch = manualPitch ? Number($('pitch').value) : autoPitch;
-    sheet.leads.forEach((l, i) =>
+    sheetStrips().forEach((l, i) =>
       add(calibrated(wasm, i, l.w, pitch, speed, gain, l.zero ?? l.median), l.name + ','),
     );
   } else add(samples, '');
-  const suffix = allLeads ? '-12-lead' : sheet ? '-' + sheet.leads[selected].name : '';
+  const suffix = allLeads ? '-12-lead' : sheet ? '-' + currentLead().name : '';
   download(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), 'paperecg' + suffix + '.csv');
 }
 $('saveOne').onclick = () => exportSignal(false);

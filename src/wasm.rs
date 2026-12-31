@@ -77,9 +77,10 @@ pub extern "C" fn count_rows(sensitivity: u8) -> usize {
     DATA.with_borrow(|b| crate::count_rows(&b.image, b.w, b.h, sensitivity))
 }
 
-// Header: layout row count, ignored rhythm count, pitch, total float count.
-// Each of the 12 entries holds x, y, width, height, baseline, coverage, nominal row bounds, then
-// one crop-relative trace position for each column of that lead.
+// Header: layout row count, rhythm count, pitch, total float count.
+// Followed by 12 primary leads and `rhythm_rows` full-width rhythm strips.
+// Each entry holds x, y, width, height, baseline, coverage, nominal row bounds,
+// then one crop-relative trace position for each column of that lead.
 #[no_mangle]
 pub extern "C" fn analyze_sheet(sensitivity: u8, forced: usize) -> *const f32 {
     DATA.with_borrow_mut(|b| {
@@ -95,7 +96,7 @@ pub extern "C" fn analyze_sheet(sensitivity: u8, forced: usize) -> *const f32 {
             sheet.pitch.unwrap_or(0.),
             0.,
         ]);
-        for lead in &sheet.leads {
+        for lead in sheet.leads.iter().chain(&sheet.rhythms) {
             let t = &lead.trace;
             b.output.extend([
                 lead.x as f32,
@@ -124,7 +125,11 @@ pub extern "C" fn calibrate(
 ) -> *const f32 {
     DATA.with_borrow_mut(|b| {
         let trace = match &b.sheet {
-            Some(sheet) => sheet.leads.get(index).map(|l| &l.trace),
+            Some(sheet) => sheet
+                .leads
+                .get(index)
+                .or_else(|| sheet.rhythms.get(index.saturating_sub(sheet.leads.len())))
+                .map(|l| &l.trace),
             None => b.trace.as_ref(),
         };
         let Some(t) = trace else {

@@ -64,6 +64,21 @@ def cropped(page, png, top):
     return b64decode(payload)
 
 
+def with_rhythm(page, png):
+    """Append a full-width rhythm row beneath a 3 x 4 sheet."""
+    payload = page.evaluate("""async png=>{
+        const img=new Image(); img.src='data:image/png;base64,'+png; await img.decode();
+        const row=Math.round(img.height/3);
+        const c=document.createElement('canvas');
+        c.width=img.width; c.height=img.height+row;
+        const ctx=c.getContext('2d');
+        ctx.drawImage(img,0,0);
+        ctx.drawImage(img,0,row,img.width,row,0,img.height,img.width,row);
+        return c.toDataURL('image/png').split(',')[1];
+    }""", b64encode(png).decode())
+    return b64decode(payload)
+
+
 def height(rows, lead):
     values = [float(r["voltage_mV"]) for r in rows if r["lead"] == lead and r["voltage_mV"]]
     return max(values) - min(values)
@@ -133,6 +148,14 @@ def test(page, url):
     expect(locator("#detected")).to_have_text("3 × 4")
     expect(locator("#alert")).to_be_hidden()
     upright = export(page)
+    locator("#file").set_input_files({"name":"rhythm.png", "mimeType":"image/png","buffer":with_rhythm(page, png)})
+    expect(locator("#filename")).to_have_text("rhythm.png")
+    expect(locator("#detected")).to_have_text("3 × 4")
+    expect(locator("#leadbuttons button")).to_have_count(13)
+    locator("#leadbuttons button").nth(12).click()
+    expect(locator("#activeLead")).to_have_text("R1")
+    assert len(export(page, "#saveOne")) == 2000
+    assert len(export(page)) == 500 * 12 + 2000
     # Before v0.3.0 a quarter of a degree could scale time and voltage fivefold.
     for degrees in (-2.5, -.25, .25, 1.2):
         name = f"turned{degrees}.png"
