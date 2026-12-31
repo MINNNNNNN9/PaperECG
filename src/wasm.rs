@@ -55,6 +55,36 @@ pub extern "C" fn pixels() -> *const u8 {
     DATA.with_borrow(|b| b.image.as_ptr())
 }
 
+/// Rectify a perspective-distorted quadrilateral `[TL, TR, BR, BL]` in place.
+/// Returns `[new_w, new_h]` or null if the quadrilateral is invalid.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn perspective(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    x3: f32,
+    y3: f32,
+) -> *const f32 {
+    DATA.with_borrow_mut(|b| {
+        let Some(page) =
+            crate::warp_perspective(&b.image, b.w, b.h, [(x0, y0), (x1, y1), (x2, y2), (x3, y3)])
+        else {
+            return std::ptr::null();
+        };
+        b.w = page.w;
+        b.h = page.h;
+        b.image = page.rgba;
+        b.trace = None;
+        b.sheet = None;
+        b.output = vec![page.w as f32, page.h as f32];
+        b.output.as_ptr()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn analyze(sensitivity: u8) -> *const f32 {
     DATA.with_borrow_mut(|b| {

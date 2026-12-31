@@ -167,11 +167,12 @@
 </dialog>
 <dialog id="editor">
   <div class="bar"><h2 data-t="editor">Crop a single lead</h2><button class="plain square close" data-label="cancel"><i data-icon="x"></i></button></div>
-  <p data-t="editHelp">Drag around one horizontal strip. Exclude labels and calibration marks.</p>
+  <p id="editHelp" data-t="editHelp">Drag around one horizontal strip. Exclude labels and calibration marks.</p>
   <canvas id="cropCanvas"></canvas>
   <div class="dialogActions">
     <button id="rotate" class="secondary" data-label="rotate"><i data-icon="rotate"></i>90°</button>
     <button id="full" class="secondary" data-t="full">Full image</button>
+    <button id="perspective" class="secondary" aria-pressed="false" data-t="perspective">4-corner flatten</button>
     <div class="spacer"></div>
     <button class="secondary close" data-t="cancel">Cancel</button>
     <button class="primary" id="apply" data-t="apply">Apply crop</button>

@@ -10,6 +10,23 @@ function straighten(engine) {
   return { angle, w, h };
 }
 
+// Rectify a perspective-distorted quad [TL, TR, BR, BL] in place.
+function warpPerspective(engine, corners) {
+  const ptr = engine.perspective(
+    corners[0][0],
+    corners[0][1],
+    corners[1][0],
+    corners[1][1],
+    corners[2][0],
+    corners[2][1],
+    corners[3][0],
+    corners[3][1],
+  );
+  if (!ptr) return null;
+  const [w, h] = new Float32Array(engine.memory.buffer, ptr, 2);
+  return { w, h };
+}
+
 function readSheet(engine, sensitivity, forced = 0) {
   const ptr = engine.analyze_sheet(sensitivity, forced);
   if (!ptr) return null;
@@ -70,4 +87,11 @@ function resampleSignal(signal, targetRate) {
 }
 
 if (typeof module !== 'undefined')
-  module.exports = { leadNames, readSheet, calibrated, resampleSignal, straighten };
+  module.exports = {
+    leadNames,
+    readSheet,
+    calibrated,
+    resampleSignal,
+    straighten,
+    warpPerspective,
+  };

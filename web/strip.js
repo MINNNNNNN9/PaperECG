@@ -98,13 +98,61 @@ async function loadFile(file) {
     $('alert').textContent = t('bad');
   }
 }
-let preview, editRotation;
+let preview,
+  editRotation,
+  quad = null,
+  dragCorner = -1;
+function quadValid(q) {
+  if (!q) return false;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i],
+      b = q[(i + 1) % 4],
+      c = q[(i + 2) % 4];
+    if ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) <= 1) return false;
+  }
+  const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return (
+    Math.max(dist(q[0], q[1]), dist(q[3], q[2])) >= 32 &&
+    Math.max(dist(q[0], q[3]), dist(q[1], q[2])) >= 12
+  );
+}
 function cropView() {
   const c = $('cropCanvas'),
     ctx = c.getContext('2d');
   c.width = preview.width;
   c.height = preview.height;
   ctx.drawImage(preview, 0, 0);
+  const stroke = Math.max(2, c.width / 450);
+  $('perspective').setAttribute('aria-pressed', String(!!quad));
+  $('editHelp').textContent = t(quad ? 'quadHelp' : 'editHelp');
+  $('apply').textContent = t(quad ? 'applyQuad' : 'apply');
+  if (quad) {
+    ctx.fillStyle = '#101e3999';
+    ctx.beginPath();
+    ctx.rect(0, 0, c.width, c.height);
+    ctx.moveTo(quad[0][0], quad[0][1]);
+    for (let i = 1; i < 4; i++) ctx.lineTo(quad[i][0], quad[i][1]);
+    ctx.closePath();
+    ctx.fill('evenodd');
+    const ok = quadValid(quad);
+    ctx.strokeStyle = ok ? '#255ce5' : '#d93025';
+    ctx.lineWidth = stroke;
+    ctx.beginPath();
+    ctx.moveTo(quad[0][0], quad[0][1]);
+    for (let i = 1; i < 4; i++) ctx.lineTo(quad[i][0], quad[i][1]);
+    ctx.closePath();
+    ctx.stroke();
+    const r = Math.max(8, c.width / 85);
+    for (const [hx, hy] of quad) {
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(hx, hy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    $('apply').disabled = !ok;
+    return;
+  }
   const { x, y, w, h } = box;
   ctx.fillStyle = '#101e3999';
   ctx.beginPath();
@@ -112,12 +160,20 @@ function cropView() {
   ctx.rect(x, y, w, h);
   ctx.fill('evenodd');
   ctx.strokeStyle = '#255ce5';
-  ctx.lineWidth = Math.max(2, c.width / 450);
+  ctx.lineWidth = stroke;
   ctx.strokeRect(x, y, w, h);
   $('apply').disabled = w < 32 || h < 12;
 }
 function fullSelection() {
   box = { x: 0, y: 0, w: preview.width, h: preview.height };
+  if (quad) {
+    quad = [
+      [0, 0],
+      [preview.width, 0],
+      [preview.width, preview.height],
+      [0, preview.height],
+    ];
+  }
   cropView();
 }
 function editCrop() {
@@ -125,6 +181,8 @@ function editCrop() {
   editRotation = rotation;
   preview = rotated(rotation);
   box = { ...region };
+  quad = null;
+  dragCorner = -1;
   anchor = null;
   $('editor').showModal();
   cropView();
@@ -143,9 +201,31 @@ function cropPoint(e) {
 }
 $('cropCanvas').onpointerdown = (e) => {
   e.currentTarget.setPointerCapture(e.pointerId);
-  anchor = cropPoint(e);
+  const pt = cropPoint(e);
+  if (quad) {
+    let best = 0,
+      bestDist = Infinity;
+    quad.forEach((c, i) => {
+      const d = Math.hypot(c[0] - pt[0], c[1] - pt[1]);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    });
+    dragCorner = best;
+    quad[dragCorner] = pt;
+    cropView();
+    return;
+  }
+  anchor = pt;
 };
 $('cropCanvas').onpointermove = (e) => {
+  if (quad) {
+    if (dragCorner < 0) return;
+    quad[dragCorner] = cropPoint(e);
+    cropView();
+    return;
+  }
   if (!anchor) return;
   const [x, y] = cropPoint(e);
   box = {
@@ -156,7 +236,10 @@ $('cropCanvas').onpointermove = (e) => {
   };
   cropView();
 };
-$('cropCanvas').onpointerup = $('cropCanvas').onpointercancel = () => (anchor = null);
+$('cropCanvas').onpointerup = $('cropCanvas').onpointercancel = () => {
+  anchor = null;
+  dragCorner = -1;
+};
 $('crop').onclick = editCrop;
 $('rotate').onclick = () => {
   editRotation = (editRotation + 1) % 4;
@@ -164,7 +247,40 @@ $('rotate').onclick = () => {
   fullSelection();
 };
 $('full').onclick = fullSelection;
+$('perspective').onclick = () => {
+  if (quad) {
+    quad = null;
+  } else {
+    const { x, y, w, h } = box;
+    quad = [
+      [x, y],
+      [x + w, y],
+      [x + w, y + h],
+      [x, y + h],
+    ];
+  }
+  cropView();
+};
 $('apply').onclick = () => {
+  if (quad) {
+    const { width: w, height: h } = preview;
+    const addr = wasm.prepare(w, h);
+    if (!addr) return;
+    const data = preview.getContext('2d').getImageData(0, 0, w, h).data;
+    new Uint8Array(wasm.memory.buffer, addr, w * h * 4).set(data);
+    const out = warpPerspective(wasm, quad);
+    if (!out) return;
+    const warped = canvas(out.w, out.h);
+    const pixels = new Uint8ClampedArray(wasm.memory.buffer, wasm.pixels(), out.w * out.h * 4);
+    warped.getContext('2d').putImageData(new ImageData(pixels.slice(), out.w, out.h), 0, 0);
+    source = warped;
+    rotation = 0;
+    region = { x: 0, y: 0, w: warped.width, h: warped.height };
+    quad = null;
+    $('editor').close();
+    setImage(warped);
+    return;
+  }
   rotation = editRotation;
   region = { ...box };
   $('editor').close();

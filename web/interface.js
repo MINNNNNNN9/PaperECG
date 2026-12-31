@@ -125,12 +125,18 @@ const words = {
   cancel: ['Cancel', '取消'],
   close: ['Close', '關閉'],
   apply: ['Apply crop', '套用裁切'],
+  applyQuad: ['Flatten & apply', '拉平並套用'],
   rotate: ['Rotate clockwise', '順時針旋轉'],
   full: ['Full image', '全圖'],
+  perspective: ['4-corner flatten', '四角拉平'],
   editor: ['Crop ECG image', '裁切心電圖'],
   editHelp: [
     'Drag around one strip or all 12 lead cells. Exclude headers and calibration pulses.',
     '拖曳框選單條波形或全部 12 導程，避開標頭和校正方波。',
+  ],
+  quadHelp: [
+    'Drag the four corner handles onto the four corners of the ECG grid to flatten perspective.',
+    '拖曳四個藍色角點對齊心電圖格紙的四個角落，即可拉平斜拍透視變形。',
   ],
   how: ['Using PaperECG', '使用方式'],
   note: [

@@ -4,7 +4,7 @@ mod grid;
 mod level;
 mod sheet;
 mod stroke;
-pub use level::{straighten, Page};
+pub use level::{straighten, warp_perspective, Page};
 pub use sheet::{count_rows, split_sheet, Lead, Sheet};
 use stroke::Run;
 #[cfg(target_arch = "wasm32")]
