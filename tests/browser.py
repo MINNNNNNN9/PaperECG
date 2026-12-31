@@ -132,11 +132,12 @@ def test(page, url):
         assert abs(len(rows) - len(upright)) <= 12*4, (degrees, len(rows))
         for lead in ("II", "V2", "V4"):
             assert abs(height(rows, lead) / height(upright, lead) - 1) < .08, (degrees, lead)
-    # Black and white copies are leveled too, but their scale is not guessed.
+    # Black and white copies are leveled and scaled when grid evidence is clear.
     locator("#file").set_input_files({"name":"copy.png", "mimeType":"image/png","buffer":turned(page, png, 1.2, True)})
     expect(locator("#filename")).to_have_text("copy.png")
     expect(locator("#alert")).to_contain_text("Page tilt corrected")
-    expect(locator("#save")).to_be_disabled()
+    assert abs(float(locator("#pitch").input_value()) - 8) < .05
+    expect(locator("#save")).to_be_enabled()
     # Without its first row, every lead would get a wrong name. The wide rest
     # must not pass as a single strip either.
     locator("#file").set_input_files({"name":"crop.png", "mimeType":"image/png","buffer":cropped(page, png, 260)})

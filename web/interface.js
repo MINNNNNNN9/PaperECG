@@ -141,8 +141,8 @@ const words = {
     '開啟或拖入 20 MB 內的 PNG、JPG 或 WebP。請使用平整、背景色淺、波形深色的掃描圖。約 5° 以內的歪斜會依格線自動轉正。必要時裁掉標頭與校正方波。',
   ],
   step2: [
-    'Match speed and gain to the printout. Auto measures the small red squares and stays blank if 1 mm and 5 mm lines cannot be told apart. Check it against the image. If needed, use the ruler to click two adjacent heavy vertical lines 5 mm apart.',
-    '依照紙本設定紙速和增益。自動格距會估算紅色小格寬度，無法分辨 1 mm 與 5 mm 格線時會留空。請核對數值。若有誤，使用尺規依序點選相距 5 mm 的兩條相鄰粗格線。',
+    'Match speed and gain to the printout. Auto measures the small grid squares (red, green, blue or grayscale) and stays blank if 1 mm and 5 mm lines cannot be told apart or horizontal and vertical scales disagree. Check it against the image. If needed, use the ruler to click two adjacent heavy vertical lines 5 mm apart.',
+    '依照紙本設定紙速和增益。自動格距支援紅、綠、藍與黑白格線，無法分辨 1 mm 與 5 mm 格線或橫縱比例不一致時會留空。請核對數值。若有誤，使用尺規依序點選相距 5 mm 的兩條相鄰粗格線。',
   ],
   step3: [
     'Use Overlay to compare the trace with the ink. Change sensitivity for faint ink. The default zero is the median trace height. Set it manually on a flat segment if needed.',

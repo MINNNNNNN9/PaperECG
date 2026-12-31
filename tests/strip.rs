@@ -106,15 +106,56 @@ fn empty_grid_is_not_a_signal() {
     assert!(t.rows.iter().all(|y| y.is_nan()));
 }
 #[test]
-fn neutral_paper_requires_manual_scale() {
-    let mut img = strip(10, true);
-    for p in img.as_chunks_mut::<4>().0 {
-        p[1] = p[0];
-        p[2] = p[0];
-    }
+fn plain_paper_requires_manual_scale() {
+    let white = [254, 254, 254, 255];
+    let img = ruled_strip(10, true, white, white);
     let t = extract(&img, 800, 128, 50).unwrap();
     assert!(t.pitch.is_none());
     assert!(t.coverage > 0.98);
+}
+
+#[test]
+fn recovers_gray_green_and_blue_grids() {
+    let palettes = [
+        ([165, 165, 165, 255], [212, 212, 212, 255]), // B&W copy
+        ([165, 232, 165, 255], [208, 244, 208, 255]), // green grid
+        ([165, 175, 238, 255], [205, 212, 246, 255]), // blue grid
+    ];
+    for (heavy, light) in palettes {
+        for pitch in [6, 8, 10] {
+            let img = ruled_strip(pitch, true, heavy, light);
+            let t = extract(&img, 800, 128, 50).unwrap();
+            let found = t.pitch.unwrap();
+            assert!((found - pitch as f32).abs() < 0.1, "{found} for {pitch}");
+            assert!(t.coverage > 0.98);
+        }
+        // Identical lines (no 1 mm / 5 mm distinction) must still be refused.
+        let flat = ruled_strip(10, true, heavy, heavy);
+        assert!(extract(&flat, 800, 128, 50).unwrap().pitch.is_none());
+    }
+}
+
+#[test]
+fn rejects_anisotropic_grid() {
+    let (w, h, px, py) = (800, 400, 10usize, 8usize);
+    let mut img = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let v_heavy = x.is_multiple_of(px * 5);
+            let v_light = x.is_multiple_of(px);
+            let h_heavy = y.is_multiple_of(py * 5);
+            let h_light = y.is_multiple_of(py);
+            let color = if v_heavy || h_heavy {
+                [238, 165, 165, 255]
+            } else if v_light || h_light {
+                [245, 205, 205, 255]
+            } else {
+                [254, 251, 246, 255]
+            };
+            img.extend(color);
+        }
+    }
+    assert!(extract(&img, w, h, 50).unwrap().pitch.is_none());
 }
 #[test]
 fn dimensions_must_match_buffer() {
