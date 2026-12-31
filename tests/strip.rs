@@ -147,3 +147,28 @@ fn ignores_disconnected_marks_above_curve() {
     let t = extract(&img, 800, 128, 50).unwrap();
     assert!(t.rows[100..200].iter().all(|y| *y > 37.));
 }
+
+#[test]
+fn recovers_trace_under_uneven_shadow() {
+    let mut img = strip(8, true);
+    for y in 0..128 {
+        for x in 0..800 {
+            // Strong left-to-right shadow down to 55% illumination.
+            let shade = 1.0 - 0.45 * (x as f32 / 799.);
+            let k = (y * 800 + x) * 4;
+            for c in 0..3 {
+                img[k + c] = (f32::from(img[k + c]) * shade).round() as u8;
+            }
+        }
+    }
+    let t = extract(&img, 800, 128, 50).unwrap();
+    assert!(t.coverage > 0.98, "coverage was {}", t.coverage);
+    for (x, y) in t.rows.iter().enumerate() {
+        if (420..430).contains(&x) {
+            assert!(y.is_nan());
+            continue;
+        }
+        let expected = 64. + 24. * (x as f32 / 20.).sin();
+        assert!((y - expected).abs() <= 1.0, "at {x}: {y} vs {expected}");
+    }
+}

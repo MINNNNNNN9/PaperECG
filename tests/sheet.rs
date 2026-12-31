@@ -239,3 +239,62 @@ fn forced_grid_splits_a_tight_crop_and_preserves_blank_cells() {
     assert_eq!(grid.leads[10].band, (120, 240));
     assert_eq!(grid.leads[11].trace.coverage, 0.);
 }
+
+#[test]
+fn detects_sheet_under_uneven_shadow() {
+    let mut img = page(3, 0);
+    for y in 0..800 {
+        for x in 0..1000 {
+            let shade = 1.0 - 0.45 * (x as f32 / 999.) * (0.5 + 0.5 * y as f32 / 799.);
+            let k = (y * 1000 + x) * 4;
+            for c in 0..3 {
+                img[k + c] = (f32::from(img[k + c]) * shade).round() as u8;
+            }
+        }
+    }
+    let sheet = split_sheet(&img, 1000, 800, 50, 0).unwrap();
+    assert_eq!(sheet.row_count, 3);
+    assert_eq!(sheet.leads.len(), 12);
+    assert!(sheet.leads.iter().all(|l| l.trace.coverage > 0.98));
+}
+
+#[test]
+fn deep_trough_crosses_the_row_below() {
+    let mut img = page(12, 0);
+    let (row, line) = (64 + 56 * 6, 64 + 56 * 7);
+    for x in 470..530 {
+        for y in 0..800 {
+            if (row - 28..line + 28).contains(&y) {
+                set(&mut img, 1000, x, y, 255);
+            }
+        }
+    }
+    let depth = |x: usize| 80. * (1. - (x as f32 - 500.).abs() / 8.).max(0.);
+    for x in 470..530usize {
+        let (a, b) = (depth(x), depth(x + 1));
+        let y = |v: f32| (row as f32 + v).round() as usize;
+        for v in y(a.min(b))..y(a.max(b)) + 2 {
+            set(&mut img, 1000, x, v, 20);
+            set(&mut img, 1000, x + 1, v, 20);
+        }
+        for v in line..line + 2 {
+            set(&mut img, 1000, x, v, 20);
+        }
+    }
+    let sheet = split_sheet(&img, 1000, 800, 50, 0).unwrap();
+    let at = |lead: usize, x: usize| {
+        let l = &sheet.leads[lead];
+        l.trace.rows[x - l.x] + l.y as f32
+    };
+    let bottom = (480..520).map(|x| at(6, x)).fold(0f32, f32::max);
+    assert!(
+        (bottom - (row as f32 + 80.)).abs() < 4.,
+        "trough at {bottom}"
+    );
+    for x in 480..520 {
+        assert!(
+            (at(7, x) - line as f32).abs() < 3.,
+            "lower row left its line at {x}"
+        );
+    }
+}

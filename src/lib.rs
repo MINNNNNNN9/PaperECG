@@ -90,11 +90,12 @@ fn follow(cols: &[Vec<Run>]) -> Vec<Run> {
     path
 }
 
-// Brightest channel, which suppresses red (or blue) paper rulings, and the
-// level below which it counts as ink.
-fn brightness(rgba: &[u8], sensitivity: u8) -> (Vec<u8>, u8) {
+// Brightest channel per pixel, normalized against a coarse local paper-level
+// grid when illumination varies across the page (shadows or vignetting).
+// Uniform pages take the fast path and keep raw values unchanged.
+pub(crate) fn normalized_brightness(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
     let mut hist = [0usize; 256];
-    let values: Vec<u8> = rgba
+    let mut raw: Vec<u8> = rgba
         .as_chunks::<4>()
         .0
         .iter()
@@ -104,6 +105,90 @@ fn brightness(rgba: &[u8], sensitivity: u8) -> (Vec<u8>, u8) {
             v
         })
         .collect();
+    let mut count = 0;
+    let global_paper = hist
+        .iter()
+        .position(|&n| {
+            count += n;
+            count >= raw.len() * 9 / 10
+        })
+        .unwrap_or(255) as u8;
+    const TILE: usize = 64;
+    let cols = w.div_ceil(TILE);
+    let rows = h.div_ceil(TILE);
+    if cols < 2 && rows < 2 {
+        return raw;
+    }
+    let mut tiles = vec![global_paper; cols * rows];
+    let (mut lo, mut hi) = (255u8, 0u8);
+    let mut tile_hist = [0usize; 256];
+    for ty in 0..rows {
+        let y0 = ty * TILE;
+        let y1 = (y0 + TILE).min(h);
+        for tx in 0..cols {
+            let x0 = tx * TILE;
+            let x1 = (x0 + TILE).min(w);
+            tile_hist.fill(0);
+            let mut total = 0;
+            for y in y0..y1 {
+                for &v in &raw[y * w + x0..y * w + x1] {
+                    tile_hist[v as usize] += 1;
+                    total += 1;
+                }
+            }
+            let target = total * 9 / 10;
+            let mut seen = 0;
+            let local = tile_hist
+                .iter()
+                .position(|&n| {
+                    seen += n;
+                    seen >= target
+                })
+                .unwrap_or(255) as u8;
+            // Ignore dark scanner borders so they are not stretched to white.
+            let paper = if local < 80 {
+                global_paper
+            } else {
+                local.max(96)
+            };
+            tiles[ty * cols + tx] = paper;
+            lo = lo.min(paper);
+            hi = hi.max(paper);
+        }
+    }
+    if hi.saturating_sub(lo) <= 6 {
+        return raw;
+    }
+    for y in 0..h {
+        let fy = (y as f32 + 0.5) / TILE as f32 - 0.5;
+        let ty0 = fy.floor().clamp(0., (rows - 1) as f32) as usize;
+        let ty1 = (ty0 + 1).min(rows - 1);
+        let wy = (fy - ty0 as f32).clamp(0., 1.);
+        let row = &mut raw[y * w..(y + 1) * w];
+        for (x, v) in row.iter_mut().enumerate() {
+            let fx = (x as f32 + 0.5) / TILE as f32 - 0.5;
+            let tx0 = fx.floor().clamp(0., (cols - 1) as f32) as usize;
+            let tx1 = (tx0 + 1).min(cols - 1);
+            let wx = (fx - tx0 as f32).clamp(0., 1.);
+            let top = f32::from(tiles[ty0 * cols + tx0]) * (1. - wx)
+                + f32::from(tiles[ty0 * cols + tx1]) * wx;
+            let bottom = f32::from(tiles[ty1 * cols + tx0]) * (1. - wx)
+                + f32::from(tiles[ty1 * cols + tx1]) * wx;
+            let local = (top * (1. - wy) + bottom * wy).max(96.);
+            *v = ((f32::from(*v) * 255. / local).round()).clamp(0., 255.) as u8;
+        }
+    }
+    raw
+}
+
+// Brightest channel, which suppresses red (or blue) paper rulings, and the
+// level below which it counts as ink.
+fn brightness(rgba: &[u8], w: usize, h: usize, sensitivity: u8) -> (Vec<u8>, u8) {
+    let values = normalized_brightness(rgba, w, h);
+    let mut hist = [0usize; 256];
+    for &v in &values {
+        hist[v as usize] += 1;
+    }
     let mut count = 0;
     let paper = hist
         .iter()
@@ -132,7 +217,7 @@ pub fn extract(rgba: &[u8], w: usize, h: usize, sensitivity: u8) -> Option<Trace
     if !valid_dimensions(w, h) || rgba.len() != w * h * 4 {
         return None;
     }
-    let (values, threshold) = brightness(rgba, sensitivity);
+    let (values, threshold) = brightness(rgba, w, h, sensitivity);
     let cols: Vec<_> = (0..w)
         .map(|x| stroke::runs(&values, w, h, x, threshold, 12))
         .collect();
