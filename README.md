@@ -32,7 +32,7 @@ Use **Isolate** to inspect the selected lead, or turn on the overlay to review a
 
 ## PTB-XL reconstruction benchmark
 
-We rendered 100 held-out [PhysioNet PTB-XL](https://doi.org/10.13026/kfzx-aw45) recordings from 100 patients in eight conditions each, including tilted pages and three rhythm strips. On these 800 **simulated paper pages**, v0.3.0 located all 12 lead cells on 794 pages and refused the other 6. Across 9,519 scored segments, median Pearson r was **0.9844** and median voltage RMSE was **47.5 µV**. Counting failed pages, 9,416 of 9,600 segments reached r ≥ 0.90. All 12 segments met that threshold on 709 of 800 pages. In the four conditions that v0.2.0 was tested on, 4,712 instead of 4,424 of 4,800 segments reached it.
+We rendered 100 held-out [PhysioNet PTB-XL](https://doi.org/10.13026/kfzx-aw45) recordings from 100 patients in eight conditions each, including tilted pages and three rhythm strips. On these 800 **simulated paper pages**, v0.4.0 located all 12 lead cells on 794 pages and refused the other 6. Across 9,519 scored segments, median Pearson r was **0.9844** and median voltage RMSE was **47.5 µV**. Counting failed pages, 9,416 of 9,600 segments reached r ≥ 0.90. All 12 segments met that threshold on 709 of 800 pages. In the four conditions that v0.2.0 was tested on, 4,712 instead of 4,424 of 4,800 segments reached it.
 
 Closely spaced 12 × 1 sheets were the most difficult. Inspect V2–V5 carefully for contamination from adjacent rows. These results measure waveform recovery on generated images. Real-world scan performance and clinical accuracy remain untested. [Methods, failures and per-lead results](bench/README.md).
 

@@ -1,4 +1,4 @@
-# PaperECG v0.3.0 benchmark
+# PaperECG v0.4.0 benchmark
 
 [PhysioNet PTB-XL v1.0.3](https://physionet.org/content/ptb-xl/1.0.3/) provides clinical digital waveforms. We rendered each recording into eight simulated ECG pages and ran the release WebAssembly binary on the pixels. The reference waveforms were never passed to the digitizer. The study measures reconstruction under controlled conditions. It does not estimate performance on real scans, phone photos or diagnoses.
 
@@ -26,7 +26,7 @@ The test set includes 100 recordings from 100 patients. Each record appears in e
 
 The same 800 pages were given to the v0.2.0 binary. It reproduces its published results for the first four conditions exactly. The height ratio divides the peak-to-peak height of a recovered segment by that of the source. Values below 1 mean flattened peaks.
 
-| Paper format | r ≥ 0.90, v0.2.0 | r ≥ 0.90, v0.3.0 | Height ratio, v0.2.0 | Height ratio, v0.3.0 |
+| Paper format | r ≥ 0.90, v0.2.0 | r ≥ 0.90, v0.4.0 | Height ratio, v0.2.0 | Height ratio, v0.4.0 |
 | --- | ---: | ---: | ---: | ---: |
 | 3 × 4 | 1,194/1,200 | 1,197/1,200 | 0.936 | 0.990 |
 | 6 × 2 | 1,120/1,200 | 1,198/1,200 | 0.906 | 0.979 |
@@ -41,7 +41,7 @@ v0.2.0 took all pages with three rhythm rows for 6 × 2 and assigned wrong lead 
 
 ## Protocol
 
-- **Selection.** Follow the [PTB-XL fold recommendation](https://physionet.org/content/ptb-xl/1.0.3/#description). Use 40 records from fold 9 during development. Freeze the extraction logic before evaluating 100 records from fold 10. The fold 10 scores of v0.2.0 were already public and known, those of v0.3.0 were computed once, after the freeze. Keep the last file in metadata order per patient in each fold and use Python's `random.Random(2026).sample`. Validate the metadata hash, channel order, gain, length, initial values and per-channel WFDB checksums. No model training or diagnosis labels are involved.
+- **Selection.** Follow the [PTB-XL fold recommendation](https://physionet.org/content/ptb-xl/1.0.3/#description). Use 40 records from fold 9 during development. Freeze the extraction logic before evaluating 100 records from fold 10. The fold 10 scores of v0.2.0 and v0.3.0 were already public and known; those of v0.4.0 were computed once, after the freeze. Keep the last file in metadata order per patient in each fold and use Python's `random.Random(2026).sample`. Validate the metadata hash, channel order, gain, length, initial values and per-channel WFDB checksums. No model training or diagnosis labels are involved.
 - **Rendering.** Each recording has 12 channels sampled at 500 Hz for 10 seconds. The independent [Pillow renderer](evaluate.py) draws label text, a red grid, variable margins and dark traces at 25 mm/s and 10 mm/mV. Three rows use 10 pixels/mm and 36 mm spacing, six use 8 and 28, and twelve use 8 and 21. The fourth condition has three primary rows, an extra full lead II strip, 7 pixels/mm, 32 mm spacing and JPEG quality 70. The fifth has three primary rows above full strips of leads II, V1 and V5. The last three repeat the first three layouts, turned by a random angle of up to 3° in either direction. Each printed column advances in time. A lead shows 2.5, 5 or 10 seconds according to the number of columns. All pages use the conventional lead order.
 - **Inference.** [Node](run.cjs) calls the browser's [shared Wasm bridge](../web/engine.js) with the decoded pixels, automatic leveling, auto layout, sensitivity 50, automatically estimated red grid, median baseline and the printed speed and gain. The true locations, format and pixel pitch are only available for scoring. No manual corrections. The browser's file decoding, 8 MP limit and interface are tested separately.
 - **Localization.** Require the correct row count and rhythm-row status, the standard lead at that position, left and right edges within 1 mm of the intended interval, and a nominal band center within one quarter of the row height. The sheet passes when all 12 pass. The scale check allows 2% relative error. Names follow a fixed order. This benchmark does not evaluate OCR, nonstandard lead order or false detections on arbitrary images.
@@ -54,7 +54,7 @@ v0.2.0 took all pages with three rhythm rows for 6 × 2 and assigned wrong lead 
 
 ## Reproduce
 
-Use the repository root. The reference run used Rust 1.100.1, Node 20.18.1 and Python 3.12.7 on macOS (Apple silicon). Install the [pinned Python packages](requirements.txt). Network access is required on the first run for public data. Keep the cache local.
+Use the repository root. The reference run used Rust 1.101.0, Node 23.9.0 and Python 3.12 on macOS (Apple silicon). Install the [pinned Python packages](requirements.txt). Network access is required on the first run for public data. Keep the cache local.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -70,7 +70,7 @@ diff -u bench/results/summary.json bench/cache/test/summary.json
 
 The last evaluation takes about a minute. To compare another build, pass its binary with `--wasm`. Use `--cases` to run some conditions only.
 
-The tested Wasm SHA-256 was `3a34a7d60b9d6f97b73c3c34887181075bd233575aabb49d8f0a1a592a286407`. Toolchain changes, image codecs and font rendering can affect the binary or numeric results. The repository includes derived scores and public record names only. No raw waveform, clinical metadata or patient images are bundled.
+The tested Wasm SHA-256 was `2e45117d059d727e49bbe447709826bdb75baa1feb14609a2534d1c3fcfc55d0`. Toolchain changes, image codecs and font rendering can affect the binary or numeric results. The repository includes derived scores and public record names only. No raw waveform, clinical metadata or patient images are bundled.
 
 ## Sources and attribution
 
