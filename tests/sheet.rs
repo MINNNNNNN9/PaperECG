@@ -306,3 +306,47 @@ fn deep_trough_crosses_the_row_below() {
         );
     }
 }
+
+// A sustained baseline drift beyond 0.7 * step in a dense 12 x 1 layout must
+// stay tracked instead of dropping into a missing-ink gap.
+#[test]
+fn keeps_drifting_baseline_in_dense_layout() {
+    let mut img = page(12, 0);
+    let row = 64 + 56 * 11;
+    for x in 100..400 {
+        for y in row - 28..row + 72 {
+            set(&mut img, 1000, x, y, 255);
+        }
+    }
+    let offset = |x: usize| {
+        if x < 140 {
+            48. * (x - 100) as f32 / 40.
+        } else if x <= 360 {
+            48.
+        } else {
+            48. * (400 - x) as f32 / 40.
+        }
+    };
+    for x in 100..400usize {
+        let (a, b) = (offset(x), offset(x + 1));
+        let y = |v: f32| (row as f32 + v).round() as usize;
+        for v in y(a.min(b))..y(a.max(b)) + 2 {
+            set(&mut img, 1000, x, v, 20);
+            set(&mut img, 1000, x + 1, v, 20);
+        }
+    }
+    let sheet = split_sheet(&img, 1000, 800, 50, 0).unwrap();
+    let v6 = &sheet.leads[11];
+    assert!(
+        v6.trace.coverage > 0.98,
+        "drifted lead dropped into gaps: coverage={}",
+        v6.trace.coverage
+    );
+    for x in 160..340 {
+        let y = v6.trace.rows[x - v6.x] + v6.y as f32;
+        assert!(
+            (y - (row as f32 + 48.)).abs() < 3.,
+            "drifted lead lost trace at x={x}: y={y}"
+        );
+    }
+}

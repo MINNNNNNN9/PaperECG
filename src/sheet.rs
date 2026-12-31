@@ -195,10 +195,13 @@ fn follow_row(
     shared: bool,
 ) -> Vec<Option<usize>> {
     // Per column. Faint ink costs up to 1.5, so even a pale line beats a gap.
-    // A neighboring line one row away does not.
-    const MISSING: f32 = 2.;
-    const DISTANCE: f32 = 3.;
-    const CLAIMED: f32 = 2.;
+    // Unclaimed excursions (tall QRS peaks or baseline drift) stay cheaper than
+    // a gap, while ink already claimed by another row does not.
+    const MISSING: f32 = 2.5;
+    const INNER_DIST: f32 = 2.4;
+    const OUTER_DIST: f32 = 0.4;
+    const CLAIMED: f32 = 2.8;
+    const OVERLAP: f32 = 1.0;
     // Once for each start or end of a gap.
     const LIFT: f32 = 24.;
     let own = |x: usize, j: usize| {
@@ -207,9 +210,20 @@ fn follow_row(
         if away > 2.5 {
             return f32::INFINITY;
         }
+        let dist = away.min(0.5) * INNER_DIST + (away - 0.5).max(0.) * OUTER_DIST;
         // A line belongs to the row it runs along, whoever claimed it first.
-        let taken = shared && claims[x][j] > 0 && away > 0.5;
-        r.faint + away * DISTANCE + if taken { CLAIMED } else { 0. }
+        let taken = if shared && claims[x][j] > 0 {
+            if away > 0.5 {
+                CLAIMED
+            } else if away > 0.08 {
+                OVERLAP
+            } else {
+                0.
+            }
+        } else {
+            0.
+        };
+        r.faint + dist + taken
     };
     let mut cost: Vec<f32> = (0..cols[0].len()).map(|j| own(0, j)).collect();
     cost.push(MISSING);
