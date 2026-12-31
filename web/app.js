@@ -46,7 +46,7 @@ function setImage(el) {
 }
 function reset() {
   isolated = false;
-  sheet?.leads.forEach((l) => (l.zero = null));
+  sheetStrips().forEach((l) => (l.zero = null));
   mode = null;
   marker = null;
   manualPitch = false;
@@ -143,9 +143,10 @@ $('photo').onclick = (e) => {
   }
   const col = view.start + x * view.size - 0.5;
   if (mode === 'zero') {
-    const row = sheet ? sheet.leads[selected].viewTop + y * sheet.leads[selected].viewHeight : y * image.height;
+    const active = currentLead();
+    const row = active ? active.viewTop + y * active.viewHeight : y * image.height;
     manualZero = Math.max(0, Math.min(image.height - 1, row - 0.5));
-    if (sheet) sheet.leads[selected].zero = manualZero;
+    if (active) active.zero = manualZero;
     cancelMode();
   } else if (mode === 'ruler') {
     if (marker === null) {
@@ -169,7 +170,7 @@ $('autoGrid').onclick = () => {
   analyze();
 };
 $('autoZero').onclick = () => {
-  if (sheet) sheet.leads[selected].zero = null;
+  if (currentLead()) currentLead().zero = null;
   manualZero = null;
   cancelMode();
 };

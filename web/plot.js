@@ -49,8 +49,9 @@ function paperPlot() {
   }
   const { ctx, w, h } = surface('photo');
   const x = (i) => ((i - view.start + 0.5) * w) / view.size;
-  const offset = sheet ? sheet.leads[selected].viewTop : 0;
-  const height = sheet ? sheet.leads[selected].viewHeight : image.height;
+  const active = currentLead();
+  const offset = active ? active.viewTop : 0;
+  const height = active ? active.viewHeight : image.height;
   const y = (i) => ((i + 0.5 - offset) * h) / height;
   ctx.drawImage(image, view.start, offset, view.size, height, 0, 0, w, h);
   if ($('overlay').checked) {
@@ -184,7 +185,7 @@ function hover(e) {
   lines[0].style.top = '';
   lines[0].style.bottom = '';
   if (overview()) {
-    const lead = sheet.leads[selected];
+    const lead = currentLead();
     lines[0].style.left = (100 * (lead.x + i + 0.5)) / pageImage.width + '%';
     lines[0].style.top = (100 * lead.top) / pageImage.height + '%';
     lines[0].style.bottom = 100 * (1 - lead.bottom / pageImage.height) + '%';

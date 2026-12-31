@@ -16,7 +16,7 @@ To work offline, select **Guide → Download offline app** and open the saved HT
 
 ## Working with a 12-lead sheet
 
-Auto-detect looks for evenly spaced rows, estimates the horizontal signal extent and divides it into equal-width columns. It supports **3 × 4, 6 × 2 and 12 × 1** sheets with a rhythm strip at the bottom, and 3 × 4 with up to three. Rhythm strips are excluded. To process one separately, crop it.
+Auto-detect looks for evenly spaced rows, estimates the horizontal signal extent and divides it into equal-width columns. It supports **3 × 4, 6 × 2 and 12 × 1** sheets with a rhythm strip at the bottom, and 3 × 4 with up to three. Bottom rhythm strips are preserved as `R1`–`R3` for inspection and CSV export.
 
 Six rows can be 6 × 2 or 3 × 4 above three rhythm strips. PaperECG tells them apart by the fixed relations between limb leads (I − II + III = 0 and aVR + aVL + aVF = 0). The same check catches a page whose top row was cropped, where every name would be wrong. If no arrangement fits clearly, it asks you to choose.
 

@@ -16,14 +16,19 @@ function readSheet(engine, sensitivity, forced = 0) {
   const [count, rhythm, pitch, len] = new Float32Array(engine.memory.buffer, ptr, 4);
   const data = new Float32Array(engine.memory.buffer, ptr, len);
   let offset = 4;
-  const leads = leadNames.map((name) => {
+  const readLead = (name) => {
     const [x, y, w, h, median, coverage, top, bottom] = data.subarray(offset, offset + 8);
     offset += 8;
     const rows = data.slice(offset, offset + w);
     offset += w;
     return { name, x, y, w, h, median, coverage, top, bottom, rows, zero: null };
-  });
-  return { count, rhythm, pitch, leads };
+  };
+  const leads = leadNames.map(readLead);
+  const rhythms = [];
+  for (let i = 0; i < rhythm && offset < len; i++) {
+    rhythms.push(readLead('R' + (i + 1)));
+  }
+  return { count, rhythm, pitch, leads, rhythms };
 }
 
 function calibrated(engine, index, size, pitch, speed, gain, zero) {

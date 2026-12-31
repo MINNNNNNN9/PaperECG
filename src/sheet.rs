@@ -20,6 +20,8 @@ pub struct Sheet {
     pub pitch: Option<f32>,
     /// Column-major: I, II, III, aVR, aVL, aVF, V1 through V6.
     pub leads: Vec<Lead>,
+    /// Full-width rhythm strips located below the primary leads (0 to 3).
+    pub rhythms: Vec<Lead>,
 }
 
 // Remove isolated letters, dots and annotations while retaining long paths.
@@ -459,6 +461,27 @@ pub fn split_sheet(
     let rows = trace_rows(&follow_rows(&cols, &centers, step as f32));
     let n = primary_rows(&rows)?;
     let count = 12 / n;
+    let make_lead = |part: &[f32], band: (usize, usize), x: usize| {
+        // Keep half a row of context and all of the trace.
+        let seen = part.iter().filter(|v| v.is_finite());
+        let (top, end) = seen.fold((h as f32, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+        let y = (band.0.saturating_sub(step / 2)).min((top as usize).saturating_sub(3));
+        let bottom = (band.1 + step / 2).max(end as usize + 4).min(h);
+        let trace: Vec<f32> = part.iter().map(|v| v - y as f32).collect();
+        let (baseline, coverage) = level(&trace).unwrap_or(((bottom - y) as f32 / 2., 0.));
+        Lead {
+            x,
+            y,
+            height: bottom - y,
+            band,
+            trace: Trace {
+                rows: trace,
+                baseline,
+                pitch: None,
+                coverage,
+            },
+        }
+    };
     let mut leads = Vec::with_capacity(12);
     for c in 0..count {
         let from = ((right - left) * c + count / 2) / count;
@@ -467,36 +490,24 @@ pub fn split_sheet(
             return None;
         }
         for (row, &band) in rows.iter().zip(&bands).take(n) {
-            let part = &row[from..to];
-            // Keep half a row of context and all of the trace.
-            let seen = part.iter().filter(|v| v.is_finite());
-            let (top, end) = seen.fold((h as f32, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
-            let y = (band.0.saturating_sub(step / 2)).min((top as usize).saturating_sub(3));
-            let bottom = (band.1 + step / 2).max(end as usize + 4).min(h);
-            let trace: Vec<f32> = part.iter().map(|v| v - y as f32).collect();
-            let (baseline, coverage) = level(&trace).unwrap_or(((bottom - y) as f32 / 2., 0.));
-            leads.push(Lead {
-                x: left + from,
-                y,
-                height: bottom - y,
-                band,
-                trace: Trace {
-                    rows: trace,
-                    baseline,
-                    pitch: None,
-                    coverage,
-                },
-            });
+            leads.push(make_lead(&row[from..to], band, left + from));
         }
     }
     if leads.iter().filter(|l| l.trace.coverage >= 0.50).count() < 10 {
         return None;
     }
+    let rhythms: Vec<Lead> = rows
+        .iter()
+        .zip(&bands)
+        .skip(n)
+        .map(|(row, &band)| make_lead(row, band, left))
+        .collect();
     Some(Sheet {
         row_count: n,
-        rhythm_rows: rows.len() - n,
+        rhythm_rows: rhythms.len(),
         pitch: grid::estimate(rgba, w, h, Some((right - left, step))),
         leads,
+        rhythms,
     })
 }
 
@@ -539,5 +550,6 @@ fn split_evenly(rgba: &[u8], w: usize, h: usize, sensitivity: u8, n: usize) -> O
         rhythm_rows: 0,
         pitch: grid::estimate(rgba, w, h, Some((w, h / n))),
         leads,
+        rhythms: Vec::new(),
     })
 }
